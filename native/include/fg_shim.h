@@ -1,0 +1,108 @@
+#pragma once
+
+// C ABI over NGX Vulkan DLSS Frame Generation and the mod's own swapchain, called from Java through FFM.
+// It lives in rr_shim.dll next to the RR functions and uses the NGX instance rr_init created.
+// fg_start, fg_resize, fg_begin_slot, fg_submit, fg_flush and fg_stop are called from the render thread;
+// the present thread is internal. Functions that can fail return 1 on success and 0 on failure;
+// fg_last_error() then holds the reason.
+
+#include <stdint.h>
+
+#include "rr_shim.h"
+
+#define FG_SHIM_ABI_VERSION 1
+
+// Which window the swapchain is created on.
+enum fg_window_mode {
+    FG_WINDOW_AUTO = 0,   // the game window, else a child window over it
+    FG_WINDOW_CHILD = 1,
+    FG_WINDOW_GAME = 2,
+};
+
+typedef struct fg_start_info {
+    uint64_t instance;            // VkInstance
+    uint64_t physical_device;     // VkPhysicalDevice
+    uint64_t device;              // VkDevice
+    uint64_t gipa;                // PFN_vkGetInstanceProcAddr
+    uint64_t gdpa;                // PFN_vkGetDeviceProcAddr
+    uint64_t hwnd;                // the game window
+    uint32_t queue_family;
+    uint32_t queue_index;         // a queue the render thread never uses
+    uint32_t width;               // swapchain size
+    uint32_t height;
+    int32_t vsync;
+    int32_t window_mode;          // fg_window_mode
+    float timestamp_period_ns;
+    uint32_t timestamp_valid_bits;
+} fg_start_info;
+
+// One real frame. Images are in SHADER_READ_ONLY_OPTIMAL, owned by the external queue family (GL) until
+// gl_done signals; the present thread hands them back with vk_done.
+typedef struct fg_frame {
+    rr_image color;               // final frame with the GUI, swapchain size, R8G8B8A8_UNORM
+    rr_image hudless;             // view 0: none
+    rr_image ui;                  // view 0: none
+    rr_image depth;               // view 0: no guides, the frame is presented without generation
+    rr_image motion;
+    uint64_t gl_done;             // VkSemaphore GL signals after writing the images
+    uint64_t vk_done;             // VkSemaphore signalled when the images are free for GL again
+    uint32_t slot;
+    uint32_t multi_frame_count;   // generated frames between real frames, 0 to present only
+    int32_t reset;
+    int32_t depth_inverted;
+    float jitter_x;               // render pixels
+    float jitter_y;
+    float mvec_scale_x;
+    float mvec_scale_y;
+    float camera_near;
+    float camera_far;
+    float camera_fov;             // vertical, radians
+    float camera_aspect;
+    float camera_pos[3];
+    float camera_up[3];
+    float camera_right[3];
+    float camera_fwd[3];
+    // Row-major matrices for row vectors (v' = v * M), as NGX expects them.
+    float view_to_clip[16];
+    float clip_to_view[16];
+    float clip_to_prev_clip[16];
+    float prev_clip_to_clip[16];
+} fg_frame;
+
+RR_API int fg_abi_version(void);
+
+// Newline-separated extension names frame generation needs: NGX's for DLSS-G plus the WSI ones.
+RR_API int fg_instance_extensions(char* out, int capacity);
+RR_API int fg_device_extensions(uint64_t instance, uint64_t physical_device, char* out, int capacity);
+
+// DLSS-G capability after rr_init.
+RR_API int fg_query(int* available, int* multi_frame_count_max, int* needs_updated_driver,
+                    int* feature_init_result);
+
+// Creates the swapchain and starts the present thread. Call on the thread that owns the window.
+RR_API int fg_start(const fg_start_info* info);
+
+// New swapchain size or vsync; the present thread recreates the swapchain before its next present.
+RR_API int fg_resize(uint32_t width, uint32_t height, int vsync);
+
+// Waits until the slot's images are free for GL (the present thread has generated from them). Returns 1
+// when GL must wait on the slot's vk_done semaphore first, 2 when it must not, 0 on failure or timeout.
+RR_API int fg_begin_slot(uint32_t slot, uint32_t timeout_ms);
+
+// Queues one frame for the present thread and returns.
+RR_API int fg_submit(const fg_frame* frame);
+
+// Waits until every queued frame is presented and the queue is idle.
+RR_API int fg_flush(uint32_t timeout_ms);
+
+// Stops the thread and frees the swapchain, the child window and the DLSS-G feature.
+RR_API void fg_stop(void);
+
+// Fills out[0..n): presented fps, real fps, generated fps, mean present interval ms, interval standard
+// deviation ms, DLSS-G GPU ms, generated frames dropped because the next frame was late, swapchain on the
+// child window (0/1), generated frames of the last real frame, swapchain present mode, generated frames
+// DLSS-G asked not to show, ms from a frame's submit to its generated frames being ready, ms a frame waited
+// in the queue before the present thread took it. Returns the count.
+RR_API int fg_stats(double* out, int n);
+
+RR_API const char* fg_last_error(void);

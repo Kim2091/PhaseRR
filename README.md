@@ -1,0 +1,244 @@
+# PhaseRR
+
+A Fabric mod for Minecraft 26.3 that runs NVIDIA DLSS Ray Reconstruction for Phase Shaders next to
+Iris. Iris 1.12 is the main target; Iris 1.11.7 keeps working. On the OpenGL backend (Iris 1.12 or 1.11.7) it creates its own
+Vulkan device on the same GPU as the GL context, shares images and semaphores with GL
+(`GL_EXT_memory_object_win32`, `GL_EXT_semaphore_win32`), and calls NGX through a small native shim. On
+the Vulkan backend (Iris 1.12 only) NGX runs in Minecraft's own Vulkan device and command buffer (see
+"Vulkan backend" below). One jar loads on both Iris builds, and with Iris 1.12 it picks the path from the
+backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing" below.
+
+| | Iris 1.11.7, OpenGL | Iris 1.12, OpenGL | Iris 1.12, Vulkan |
+|---|---|---|---|
+| DLSS-RR | OpenGL interop | OpenGL interop | Minecraft's device |
+| Entity motion vectors | yes | yes | yes |
+| Full-window depth | yes | yes | not ported |
+| Voxel upload | yes | not ported | not ported |
+| Frame generation | yes | yes (not tested in game) | not ported |
+| Debug interop tests | yes | yes | skipped |
+
+Iris 1.12 on OpenGL and entity motion vectors with Iris 1.12 are new in 0.7.0 and not tested in game yet.
+
+Version 0.3.0 runs DLSS-RR on the real frames of Phase Shaders (then the pack branch
+`feat/20261109-dlss-rr-pack`, milestones 3 and 4): a mixin into Iris's composite renderer runs RR just before `composite4`, reads the
+guides the pack's `composite3_a` compute pass writes into SSBOs 2, 3 and 9, replaces colortex0 with the
+full-resolution RR output and writes a handshake into SSBO 10. Without the handshake the pack shows its
+fallback (bilinear upscale of the render image, red square in the top right corner). Since 0.3.0 RR
+also gets the pack's specular hit distance and the camera matrices, so it moves reflections with their
+own motion.
+
+## What you need
+
+- JDK 25 (Prism's `java-runtime-epsilon` is used through `gradle.properties`).
+- Visual Studio 2022 with MSVC and the Windows SDK, the Vulkan SDK headers (`C:\VulkanSDK\1.4.357.0`).
+- An NGX / DLSS SDK on disk, for example a checkout of https://github.com/NVIDIA/DLSS. It is never copied
+  into this repo.
+- `nvngx_dlssd.dll`, which you supply yourself (the SDK's `lib/Windows_x86_64/dev` or `rel` folder), and
+  `nvngx_dlssg.dll` from the same folder for frame generation.
+
+## Build
+
+```powershell
+# Native shim (links nvsdk_ngx_d.lib from the SDK you point at)
+.\native\build.ps1 -NgxSdkDir C:\path\to\DLSS
+
+# Mod jar -> build\libs\phaserr-<version>.jar
+.\gradlew build
+```
+
+`gradle.properties` names the folder with the Mod Menu, Cloth Config and Iris 1.11.7 jars to compile
+against (`local_mods_dir`), and optionally the folder with the Iris 1.12 jar (`iris_vulkan_dir`, defaults
+to `local_mods_dir`). The Iris 1.12 half (`src/irisvk`) is compiled against 1.12 and packed into the same
+jar. With one of the two Iris jars disabled in the mods folder, point both at copies, for example
+`.\gradlew build -Plocal_mods_dir=<folder with iris 1.11.7> -Piris_vulkan_dir=<folder with iris 1.12>`.
+
+## Install
+
+1. Copy the jar into the instance's `mods` folder.
+2. Copy `rr_shim.dll` (from the release, or `native\build\Release\rr_shim.dll` from your own build) into
+   `<instance>\minecraft\config\phaserr\`.
+3. Get `nvngx_dlssd.dll` from NVIDIA (the `lib\Windows_x86_64\rel` folder of https://github.com/NVIDIA/DLSS);
+   the mod does not ship it. Either copy it into that folder too, or set "DLL folder" in the config screen to the
+   folder that holds it (for example the SDK's `lib\Windows_x86_64\dev`), so nothing needs copying.
+   For frame generation, `nvngx_dlssg.dll` goes into the same folder.
+
+Without the shim or the DLL the mod logs why and stays off; the game is unaffected.
+
+Until 0.7.1 the mod was called Photon DLSS-RR (mod id `photon_dlss_rr`, jar
+`photon-dlss-rr-<version>.jar`). Remove the old jar when installing PhaseRR; Fabric refuses to start with
+both. On its first start PhaseRR copies `config\photon-dlss-rr.json` to `config\phaserr.json` and the
+files of `config\photon-dlss-rr\` (the shim and your NVIDIA DLLs, not the NGX logs) to
+`config\phaserr\`, and logs what it copied. It never deletes or changes the old file and folder; delete
+them yourself once PhaseRR runs. A "DLL folder" setting that names the old folder is pointed at the new
+one when every file was copied. Each copy runs only while its new file or folder does not exist yet.
+
+## Licensing
+
+- The mod's own code (the Java source, the GLSL in it, and the C++ source of the shim in `native/`) and
+  the mod jar are under the Apache License 2.0 (`LICENSE`). The jar carries `LICENSE` and `NOTICE` in
+  `META-INF/`. `NOTICE` also carries NUMOS's NOTICE.
+- The compiled `rr_shim.dll` is **not** under Apache-2.0. It contains NVIDIA object code from the NGX
+  SDK's `nvsdk_ngx_d.lib` and is distributed only under `licenses/rr_shim-binary-terms.txt`, which keeps
+  NVIDIA's protections: no reverse engineering, no modifying or redistributing it or its NVIDIA
+  components, no bypassing NVIDIA's limitations, NVIDIA keeps all rights.
+- The mod jar contains no NVIDIA material. `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are never shipped;
+  users get them from NVIDIA.
+- DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK. NVIDIA, NVIDIA RTX, GeForce RTX
+  and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other
+  countries. This mod is not sponsored or endorsed by NVIDIA.
+- The release is free and non-commercial. NVIDIA's licence (Supplement section 4) asks for a notification
+  before a commercial release; none is planned.
+
+Details and the licence clauses relied on are in `THIRD-PARTY-NOTICES.md`. Mod Menu -> PhaseRR ->
+About shows the version, the NVIDIA attribution and the licence lines.
+
+## Use
+
+Mod Menu -> PhaseRR:
+
+- General: Enabled, RR mode (Auto follows the pack's DLSS-RR Mode), Bypass RR (A/B against the pack's
+  fallback), Entity motion vectors, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
+  in shadows (item frames skip their map's state, texture upload and item model in Iris's shadow pass,
+  where Iris never draws maps; the frames still cast shadows), Map texture budget and Map updates per
+  frame (map updates that resend the same colours are skipped, and at most that many real updates run per
+  frame, in turn, with a faster colour conversion, so a room of map art no longer stalls a frame), DLL
+  folder.
+- Debug: "Run on Save" (Reset RR history, Interop self-test, RR test frame, Clear overlay), Specular
+  hit distance, Flip clip Y, Transpose RR matrices, invert jitter X/Y, overlay time, Vulkan validation,
+  verbose NGX log, hook pass and guide pass names.
+- Status: probe, Iris pass list, RR state, whether the hit distance is used, render/output size, NGX
+  optimal size, VRAM, and the RR GPU time averaged over the last 240 frames (also logged every 10 s).
+
+While Enabled, Entity motion vectors, Full-window depth or Voxel upload is on, its button reads "On" and
+the feature's live status, for example "On - running" or "On - off: the pack has no RR guides (...)", so a
+setting that is on but not running shows it in game; the tooltip has the whole line.
+
+In the pack: Iris shader menu > Post-Processing > DLSS Ray Reconstruction on, and its Mode and Debug
+View in the submenu. It only works in the Overworld.
+
+Every line in Status is also written to `logs/latest.log` with the prefix `[PhaseRR]`. NGX writes
+its own logs to `config\phaserr\ngx-logs\`.
+
+## Vulkan backend (Iris 1.12)
+
+With Minecraft on its Vulkan backend and the Iris 1.12 build, the mod:
+
+- adds the instance and device extensions NGX names for DLSS-RR (the ones the loader and GPU support), and
+  the Vulkan 1.2 `bufferDeviceAddress` feature, to Minecraft's own Vulkan instance and device as they are
+  created (mixins into `VulkanInstance` and `VulkanBackend.createDevice`); the log line
+  `Vulkan backend: NGX device extensions added to Minecraft's device: ...` lists them;
+- initialises NGX on that device, and at the start of the hook pass (default `composite4`), records into
+  Minecraft's command buffer: a blit of colortex0's render rectangle (texel rows and columns from 0) into
+  RR's colour image, `vkCmdCopyBufferToImage` of SSBOs 2, 3 and 9 into the guide images, NGX's evaluate,
+  a blit of RR's output over the whole colortex0 (the side the hooked pass reads), and the handshake into
+  SSBO 10 with `vkCmdUpdateBuffer`. Iris's `RenderBackend.sync(ALL_COMMANDS, MEMORY_READ, MEMORY_WRITE)`
+  runs before and after, so Iris's barrier tracking covers the mod's commands. Nothing is copied between
+  APIs and nothing waits on the CPU per frame.
+- recreates RR's images and the NGX feature (after the queue goes idle) when the window, the render scale
+  or the RR mode changes, frees them when a dimension or pack has no RR guides, and resets RR's history on
+  a pack reload or a teleport.
+
+Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
+not written, so Phase Shaders' Voxel Source Auto keeps its own voxels), full-window depth, frame generation, and
+the Debug tests that check the OpenGL interop. Entity motion vectors work on both backends (see "The vertex
+attribute the mod adds").
+
+## OpenGL backend with Iris 1.12
+
+The same Iris 1.12 jar runs on Minecraft's OpenGL backend too. The mod's Iris 1.12 hook checks the backend
+each frame (`GraphicsBackend.isVulkan()`), and on OpenGL it runs the OpenGL interop path that Iris 1.11.7
+uses: RR at the start of the hook pass (default `composite4`), with colortex0's GL texture
+(`GlTexture.glId()` of the render target side the hooked pass reads) and the GL buffers of SSBOs 2, 3, 9
+and 10 (`GlBuffer.handle()` of `IrisRenderingPipeline.getStorageBuffers().getBuffer(i)`), the same buffer
+contract and the same handshake. Full-window depth resamples Minecraft's main depth texture after Iris
+1.12's final pass, as with 1.11.7. Voxel upload is not ported to Iris 1.12 (Status "Voxels" says so).
+Status "Backend" says which path runs.
+
+`.\gradlew runVulkanHarness` runs the Vulkan path outside the game: a device made with Minecraft 26.3's
+required extensions plus the ones the mixins add, an R11G11B10F colortex0 in `VK_IMAGE_LAYOUT_GENERAL` and
+storage buffers in the pack's layout, DLAA, then Performance at another size, then DLAA again, with the
+validation layer. It writes `build\harness-vulkan\vk-rr-*.ppm`.
+
+## Frame generation
+
+Mod Menu -> PhaseRR -> Frame Generation: "DLSS Frame Generation" Off (default), Present only, 2x,
+3x or 4x. It needs DLSS-RR running and `nvngx_dlssg.dll` in the DLL folder (the SDK's `rel` copy has no
+watermark). While it is on, the mod presents through its own Vulkan swapchain and DLSS-G generates frames
+between the pack's real frames; menus pass through. "Present only" uses the same path without generated
+frames, to compare pacing and input feel with Off. Status shows "Frame generation" and "Frame generation
+support". See `docs/FRAME-GENERATION.md`.
+
+## What the pack must provide
+
+Iris `bufferObject` declarations, all relative buffers at the pack's RR render scale (one scale for all):
+
+| SSBO | Bytes per pixel | Layout (a plane is render width x height values of 4 bytes, rows of render width) |
+|---|---|---|
+| 2 | exactly 8 | one value of 8 bytes per pixel: normal xyz and roughness (4 halves) |
+| 3 | exactly 8 | plane 0: diffuse albedo RGBA8, plane 1: specular albedo RGBA8 |
+| 9 | 8 or more; 12 or more for the hit distance | plane 0: motion (2 halves), plane 1: linear view depth (float), plane 2: specular hit distance (float, blocks, 65504 for sky, 0 for no specular); further planes are the pack's own and ignored |
+| 10 | fixed 16 bytes | handshake written by the mod |
+
+The guides are written by the compute pass named "Guide pass" (default `composite3_a`), which must run
+before "Hook before pass" (default `composite4`). With 8 bytes per pixel in SSBO 9, RR runs without the
+hit distance and Status says "Hit distance: no".
+
+## Voxel upload
+
+For a pack that asks for it (Phase Shaders with Ray Tracing > Voxel Source: Mod (Auto)) the mod keeps the voxel
+volume's static terrain cells up to date in the pack's Iris custom image `modVoxelImg`, so the pack no
+longer needs the shadow pass to redraw the terrain every frame. The contract (image, the interop words in
+`bufferObject.0`, the cell encoding, the handshake) is Phase Shaders' `docs/design/MOD-VOXELS.md`. The mod
+reads blocks from the client level, encodes sections on the CPU within "Voxel upload budget (ms)" per
+frame, and decodes them into the image with one compute dispatch at the start of Iris's shadow pass.
+Only sections that load, unload, change or enter the volume as the camera moves are uploaded. Without
+the image the feature stays off and says why in Status.
+
+## Full-window depth
+
+The pack rasterises into the lower-left render rectangle of the window-sized main depth texture,
+shifted by its jitter. Right after Iris's final pass, and before anything injected at the return of
+`IrisRenderingPipeline.finalizeLevelRendering`, the mod copies that rectangle into a scratch texture of
+the same format and writes the whole main depth from it: window pixel p gets the render sample nearest
+to p's unjittered position. Mods that draw after the final pass and hide their effects by comparing
+against that depth at window coordinates (Physics Mod's fire and smoke) then line up with the upscaled
+image. It runs only below render scale 1.0 and only on frames where the hook found the RR guides. It
+assumes the pack jitters its raster with the R2 offsets the mod gives RR; a pack with jitter off is off
+by up to half a render pixel. Turn it off for a pack that rasterises at the window size.
+
+## The vertex attribute the mod adds
+
+With Iris 1.11.7 and 1.12, on OpenGL and on Vulkan, Iris's ENTITY vertex format (used by `gbuffers_entities`, `gbuffers_block`, their translucent and
+shadow variants and the other entity programs) has one more element than Iris's own:
+
+| Name | Type | Index | Content |
+|---|---|---|---|
+| `at_prevPos` | vec4 (RGBA32_FLOAT) | 9 (offset 56 of 72 bytes) | xyz: the vertex's previous-frame position, in the same space as `gl_Vertex` this frame (camera-relative, camera rotation not applied); w: `2 + (frameCounter mod 256)` when valid, 0 otherwise |
+
+A pack declares `in vec4 at_prevPos;` (or `attribute vec4 at_prevPos;`) and accepts a vertex only when
+`abs(at_prevPos.w - (2.0 + float(frameCounter & 255))) < 0.5`. The previous position goes through the
+current `gl_ModelViewMatrix` like `gl_Vertex`, and then through the previous camera matrices
+(`gbufferPreviousModelView`, `gbufferPreviousProjection`, `previousCameraPosition`) for the previous
+screen position. Vertices of parts without history (first frame seen, untracked geometry, "Entity
+motion vectors" off, RR not ready) have w = 0. A pack that does not declare the attribute is unaffected.
+Iris 1.11.7 binds the input with `glBindAttribLocation` at the element's index; Iris 1.12 matches pack
+inputs to format elements by name on both backends, and the log line `Iris 1.12 vertex inputs: at_prevPos at
+location ...` says where it went. On the Vulkan backend "RR ready" means NGX is initialised on Minecraft's
+device, which happens on the first frame RR runs.
+
+## Offline harness
+
+`.\gradlew runHarness` runs the probe, the interop self-test and the RR test frame on a hidden SDL window
+with an OpenGL 3.3 core context, outside the game. It reads `nvngx_dlssd.dll` in place from
+`harness_dll_dir` and the shim from `harness_shim_dir` (`gradle.properties`), writes NGX logs and
+`rr-test-input.ppm` / `rr-test-output.ppm` to `build\harness\`, and exits non-zero if any step fails.
+
+The harness also drives the real-frame path (DLAA and Performance, 2560x1600 by default; set
+`-Dphotondlssrr.harness.width/height/frames` through `JAVA_TOOL_OPTIONS` to change them) on GL objects
+shaped like Iris's, and once more with colortex0 shaped like an Iris 1.12 render target on Minecraft's
+OpenGL backend (every mip level allocated).
+
+`.\gradlew runClient -Pautotest` starts a dev client (vanilla, OpenGL) and queues both tests at start-up;
+put the shim in `run\config\phaserr\` first. With Iris, Sodium and Fabric API in `run\mods`,
+`-PdevIris` applies their access wideners (merged into the untracked `run\dev-iris.accesswidener`) to
+the dev game jar, and `-PquickPlay="World"` opens a world from `run\saves`.

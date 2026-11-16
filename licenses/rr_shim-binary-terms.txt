@@ -1,0 +1,53 @@
+rr_shim.dll binary terms
+
+Copyright 2026 Kim2091 (Sparkles). Portions Copyright (c) NVIDIA CORPORATION & AFFILIATES. All rights
+reserved.
+
+rr_shim.dll is the compiled native shim of the PhaseRR mod. Its C++ source (native/ in the
+source repository) is under the Apache License, Version 2.0. This binary is not under the Apache
+License: it contains object code of NVIDIA's DLSS / NGX SDK (nvsdk_ngx_d.lib), which NVIDIA licenses
+under the NVIDIA RTX SDKs licence. These terms are the only terms for the binary.
+
+1. Use. You may install and use rr_shim.dll, unmodified, only together with the PhaseRR mod and
+   only on systems with NVIDIA GPUs.
+
+2. Ownership. NVIDIA and its suppliers keep all rights, title and interest in the NVIDIA components of
+   this binary, including their intellectual property rights. No right in them is granted beyond the
+   use in section 1.
+
+3. Restrictions. You may not:
+   a. reverse engineer, decompile or disassemble the binary or its NVIDIA components, or remove any
+      copyright or other proprietary notice from them;
+   b. copy (other than to install it), sell, rent, sublicense, transfer, distribute, modify or create
+      derivative works of the binary or its NVIDIA components, or extract the NVIDIA components or use
+      them apart from the mod;
+   c. bypass, disable or circumvent any technical limitation, encryption, security, digital rights
+      management or authentication mechanism in the NVIDIA components;
+   d. use the binary in any way that would make the NVIDIA components subject to an open source
+      software licence, such as one that requires them to be disclosed or distributed in source code
+      form, licensed for making derivative works, or redistributable at no charge;
+   e. use the binary in any system or application whose use or failure can reasonably be expected to
+      threaten or result in personal injury, death or catastrophic loss, such as avionics, navigation,
+      military, medical, life support or other life-critical uses;
+   f. use the binary in a cloud service, except on systems that consume NVIDIA vGPU software;
+   g. indicate that the mod is sponsored or endorsed by NVIDIA.
+
+4. Getting the binary. Get rr_shim.dll only from the PhaseRR releases published by Kim2091.
+   nvngx_dlssd.dll and nvngx_dlssg.dll are not part of the release; get them from NVIDIA under NVIDIA's
+   terms.
+
+5. Export. You must comply with all applicable U.S. and international export laws and regulations.
+
+6. No warranty. The binary is provided "AS IS", without warranty of any kind. To the maximum extent
+   permitted by law, neither Kim2091 nor NVIDIA or its affiliates are liable for any damages arising
+   from it or its use.
+
+7. NVIDIA's rights. NVIDIA is an intended third-party beneficiary of these terms and may enforce them
+   for its components.
+
+8. Termination. Your rights under these terms end automatically if you break any of them. You must
+   then delete all copies of the binary.
+
+DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK. NVIDIA, NVIDIA RTX, GeForce RTX
+and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other
+countries.

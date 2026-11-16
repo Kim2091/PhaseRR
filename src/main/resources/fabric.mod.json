@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "phaserr",
+  "version": "${version}",
+  "name": "PhaseRR",
+  "description": "DLSS Ray Reconstruction for Phase Shaders (Iris). Runs on the OpenGL backend (Iris 1.12 or 1.11.7) through Vulkan interop and on the Vulkan backend (Iris 1.12) in Minecraft's own Vulkan device. Needs rr_shim.dll and your own nvngx_dlssd.dll from NVIDIA in config/phaserr. DLSS and Ray Reconstruction by NVIDIA; uses the NVIDIA DLSS / NGX SDK. The mod is Apache-2.0; rr_shim.dll contains NVIDIA SDK object code and is under NVIDIA-protective binary terms, not Apache-2.0.",
+  "authors": [
+    "Kim2091"
+  ],
+  "license": "Apache-2.0",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.kim2091.photondlssrr.PhaseRr"
+    ],
+    "modmenu": [
+      "dev.kim2091.photondlssrr.config.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "phaserr.mixins.json",
+    "phaserr.irisvk.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.3",
+    "minecraft": "26.3",
+    "java": ">=25"
+  },
+  "breaks": {
+    "photon_dlss_rr": "*"
+  },
+  "recommends": {
+    "modmenu": "*",
+    "cloth-config": "*",
+    "iris": ">=1.11.7 <1.13"
+  }
+}

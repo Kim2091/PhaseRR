@@ -1,0 +1,40 @@
+PhaseRR
+Copyright 2026 Kim2091 (Sparkles)
+
+PhaseRR is designed and developed by Kim2091 (Sparkles). It runs NVIDIA DLSS Ray Reconstruction on
+Phase Shaders' frames under Iris.
+
+The mod's own code is licensed under the Apache License, Version 2.0 (LICENSE). The compiled rr_shim.dll
+is not: it contains NVIDIA SDK object code and is distributed only under
+licenses/rr_shim-binary-terms.txt.
+
+DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK, Copyright (c) NVIDIA CORPORATION
+& AFFILIATES, under the NVIDIA RTX SDKs licence. The mod jar contains no NVIDIA SDK material.
+nvngx_dlssd.dll and nvngx_dlssg.dll are not distributed with the mod; users get them from NVIDIA.
+
+NVIDIA, NVIDIA RTX, GeForce RTX and DLSS are trademarks and/or registered trademarks of NVIDIA
+Corporation in the U.S. and other countries. This mod is not sponsored or endorsed by NVIDIA.
+
+Website: https://www.kim2091.art/
+GitHub:  https://github.com/Kim2091
+Ko-fi:   https://ko-fi.com/kim20913944
+
+This product uses third-party software; see THIRD-PARTY-NOTICES.md in the source repository.
+
+--------------------------------------------------------------------------------------------------------
+NUMOS's NOTICE, distributed with this mod. THIRD_PARTY_NOTICES.md in it is NUMOS's own file.
+--------------------------------------------------------------------------------------------------------
+
+NUMOS
+Copyright 2026 Kim2091 (Sparkles)
+
+NUMOS is designed and developed by Kim2091 (Sparkles). It grew from community atmosphere work in
+dxvk-remix forks (CattaRappa, softsoundd and others; see THIRD_PARTY_NOTICES.md). The volumetric
+clouds, weather, night sky, aerial perspective, the host-independent renderer library, the Vulkan
+backend, the viewer and the tools are Kim2091's own work.
+
+Website: https://www.kim2091.art/
+GitHub:  https://github.com/Kim2091
+Ko-fi:   https://ko-fi.com/kim20913944
+
+This product includes third-party software and data; see THIRD_PARTY_NOTICES.md.

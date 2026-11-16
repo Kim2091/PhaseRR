@@ -1,0 +1,20 @@
+# Build output
+build/
+.gradle/
+out/
+native/build/
+run/
+*.class
+
+# NVIDIA SDK files and any native binaries must never be committed.
+*.dll
+*.lib
+*.pdb
+*.exp
+*.obj
+external/
+
+# IDE
+.idea/
+.vscode/
+*.iml

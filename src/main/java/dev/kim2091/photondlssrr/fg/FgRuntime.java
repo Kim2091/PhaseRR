@@ -1,0 +1,569 @@
+package dev.kim2091.photondlssrr.fg;
+
+import static org.lwjgl.opengl.EXTSemaphore.*;
+import static org.lwjgl.opengl.GL11C.glFlush;
+import static org.lwjgl.vulkan.VK10.*;
+
+import dev.kim2091.photondlssrr.core.Backend;
+import dev.kim2091.photondlssrr.core.RrLog;
+import dev.kim2091.photondlssrr.core.RrSettings;
+import dev.kim2091.photondlssrr.core.RrStatus;
+import dev.kim2091.photondlssrr.ngx.Ngx;
+import dev.kim2091.photondlssrr.rr.CameraView;
+import dev.kim2091.photondlssrr.rr.FrameRequest;
+import dev.kim2091.photondlssrr.rr.RrRuntime;
+import dev.kim2091.photondlssrr.vk.Barriers;
+import dev.kim2091.photondlssrr.vk.SharedImage;
+import dev.kim2091.photondlssrr.vk.SharedSemaphore;
+import dev.kim2091.photondlssrr.vk.VkContext;
+
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import org.lwjgl.sdl.SDLProperties;
+import org.lwjgl.sdl.SDLVideo;
+import org.lwjgl.vulkan.VkCommandBuffer;
+
+/**
+ * DLSS Frame Generation on the render thread. While a mode other than Off runs, the mod presents through
+ * the shim's Vulkan swapchain instead of SDL_GL_SwapWindow: each frame's final colour, HUD-less colour, UI
+ * image and the pack's depth and motion go into one of two image sets, and the shim's present thread
+ * generates and paces the frames. Any error stops frame generation and hands presentation back to GL.
+ * Minecraft's classes are reached only through {@link FgHooks}, so the harness can drive this class.
+ */
+public final class FgRuntime {
+    private static final FgRuntime INSTANCE = new FgRuntime();
+    private static final String STATUS = "Frame generation";
+    private static final int SLOTS = 2;
+    private static final int WAIT_MS = 2000;
+    private static final double ANCHOR_RANGE_BLOCKS = 4096.0;
+    private static final double TELEPORT_BLOCKS = 16.0;
+
+    private volatile FgSettings settings = FgSettings.OFF;
+    private volatile boolean restart;
+
+    private FgNative fg;
+    private String nativeProblem;
+    private boolean started;
+    private String failure;
+    private int multiFrameMax;
+
+    private long sdlWindow;
+    private int surfaceWidth;
+    private int surfaceHeight;
+    private boolean vsync;
+
+    private final Slot[] slots = new Slot[SLOTS];
+    private FgGl gl;
+    private VkContext vk;
+    private int frameIndex;
+    private boolean slotOpen;
+    private boolean haveGuides;
+    private boolean haveHudless;
+    private boolean presentedThisFrame;
+    private boolean resetNext = true;
+    private CameraView current;
+    private CameraView previous;
+    private float jitterX;
+    private float jitterY;
+    private double[] anchor;
+    private final FgNative.Frame frame = new FgNative.Frame();
+    private long lastStatusNanos;
+    private long lastLogNanos;
+
+    /** One image set and its two semaphores. */
+    private static final class Slot {
+        SharedSemaphore glDone;
+        SharedSemaphore vkDone;
+        SharedImage color;
+        SharedImage hudless;
+        SharedImage ui;
+        SharedImage depth;
+        SharedImage motion;
+        /** The images the last submit handed to Vulkan; GL takes them back before writing the slot. */
+        List<SharedImage> handed = List.of();
+
+        List<SharedImage> images() {
+            List<SharedImage> out = new ArrayList<>(5);
+            for (SharedImage img : new SharedImage[] {color, hudless, ui, depth, motion}) {
+                if (img != null) {
+                    out.add(img);
+                }
+            }
+            return out;
+        }
+    }
+
+    private FgRuntime() {
+    }
+
+    public static FgRuntime get() {
+        return INSTANCE;
+    }
+
+    public void configure(FgSettings s) {
+        FgSettings old = settings;
+        settings = s;
+        failure = null;
+        if (old.windowMode() != s.windowMode() && started) {
+            restart = true;
+        }
+        if (s.mode() == FgMode.OFF) {
+            RrStatus.set(STATUS, "off (config)");
+        }
+    }
+
+    private boolean wanted() {
+        RrSettings rr = RrRuntime.get().settings();
+        return settings.mode() != FgMode.OFF && rr != null && rr.enabled() && failure == null;
+    }
+
+    // Extensions, asked for when the RR runtime creates its Vulkan instance and device.
+
+    public List<String> instanceExtensions(Ngx ngx) {
+        FgNative n = load(ngx);
+        if (n == null) {
+            return List.of();
+        }
+        try {
+            return n.instanceExtensions();
+        } catch (RuntimeException e) {
+            RrStatus.set(STATUS, "extension query failed: " + e.getMessage());
+            return List.of();
+        }
+    }
+
+    public List<String> deviceExtensions(Ngx ngx, long instance, long physicalDevice) {
+        FgNative n = load(ngx);
+        if (n == null) {
+            return List.of();
+        }
+        try {
+            List<String> exts = n.deviceExtensions(instance, physicalDevice);
+            RrStatus.set("Frame generation device extensions", String.join(", ", exts));
+            return exts;
+        } catch (RuntimeException e) {
+            RrStatus.set(STATUS, "extension query failed: " + e.getMessage());
+            return List.of();
+        }
+    }
+
+    private FgNative load(Ngx ngx) {
+        if (fg != null) {
+            return fg;
+        }
+        if (ngx == null) {
+            return null;
+        }
+        StringBuilder why = new StringBuilder();
+        fg = FgNative.load(ngx.shimPath, why);
+        nativeProblem = fg == null ? why.toString() : null;
+        return fg;
+    }
+
+    // Hooks, all on the render thread.
+
+    /** GlSurface.configure: the window, its size and whether it waits for vblank. */
+    public void onConfigure(long window, int width, int height, boolean vsyncOn) {
+        sdlWindow = window;
+        surfaceWidth = width;
+        surfaceHeight = height;
+        vsync = vsyncOn;
+        if (started) {
+            try {
+                fg.resize(width, height, vsyncOn);
+            } catch (Throwable t) {
+                fail("resize failed", t);
+            }
+        }
+    }
+
+    /** Minecraft.renderFrame, before anything of the frame: waits for a free image set. */
+    public void beginFrame() {
+        if (presentedThisFrame) {
+            presentedThisFrame = false;
+            fail("the hook around SDL_GL_SwapWindow did not run (see the mixin lines in latest.log)", null);
+            return;
+        }
+        try {
+            if (restart || (started && !wanted())) {
+                restart = false;
+                stop();
+                if (failure == null) {
+                    RrStatus.set(STATUS, settings.mode() == FgMode.OFF ? "off (config)" : "restarting");
+                }
+            }
+            if (!wanted()) {
+                return;
+            }
+            if (!started && !start()) {
+                return;
+            }
+            if (slotOpen) {
+                return;
+            }
+            Slot slot = slots[frameIndex % SLOTS];
+            int r = fg.beginSlot(frameIndex % SLOTS, WAIT_MS);
+            if (r == 1 && !slot.handed.isEmpty()) {
+                List<SharedImage> imgs = slot.handed;
+                int[] textures = new int[imgs.size()];
+                int[] layouts = new int[imgs.size()];
+                for (int i = 0; i < textures.length; i++) {
+                    textures[i] = imgs.get(i).glTexture;
+                    layouts[i] = GL_LAYOUT_SHADER_READ_ONLY_EXT;
+                }
+                glWaitSemaphoreEXT(slot.vkDone.gl, new int[0], textures, layouts);
+            }
+            slot.handed = List.of();
+            slotOpen = true;
+            haveGuides = false;
+            haveHudless = false;
+        } catch (Throwable t) {
+            fail("the present thread stopped", t);
+        }
+    }
+
+    /** RrRuntime.runFrame, after RR wrote its output: the pack's guide buffer is this frame's. */
+    public void onRrFrame(FrameRequest req, float jx, float jy) {
+        if (!started || !slotOpen || req.view() == null) {
+            return;
+        }
+        try {
+            Slot slot = slots[frameIndex % SLOTS];
+            int w = req.renderWidth();
+            int h = req.renderHeight();
+            slot.depth = ensure(slot.depth, "fg-depth", SharedImage.Format.R32F, w, h);
+            slot.motion = ensure(slot.motion, "fg-motion", SharedImage.Format.RG16F, w, h);
+            float[] p = req.view().projection();
+            FgSettings s = settings;
+            gl.guides(req.motionDepthBuffer(), slot.depth, slot.motion, p[10], p[14], s.invertMotionX() ? -1f : 1f,
+                s.invertMotionY() ? 1f : -1f);
+            current = req.view();
+            jitterX = jx;
+            jitterY = jy;
+            haveGuides = true;
+        } catch (Throwable t) {
+            fail("the guide pass failed", t);
+        }
+    }
+
+    /** Just before the GUI is drawn: texture holds the frame without HUD. */
+    public void captureHudless(int texture, int w, int h) {
+        if (!started || !slotOpen || !settings.uiRecomposition()) {
+            return;
+        }
+        try {
+            Slot slot = slots[frameIndex % SLOTS];
+            slot.hudless = ensure(slot.hudless, "fg-hudless", SharedImage.Format.RGBA8, w, h);
+            gl.copyUpright(texture, slot.hudless);
+            haveHudless = true;
+        } catch (Throwable t) {
+            fail("the HUD-less copy failed", t);
+        }
+    }
+
+    /**
+     * Hands the finished frame (texture, w x h, with the GUI) to the present thread. gameFrame is false for
+     * menus and frames without a level; those pass through. Returns true when the mod presents the frame,
+     * so the GL blit and swap are skipped.
+     */
+    public boolean submitFrame(int texture, int w, int h, boolean gameFrame) {
+        if (!started || !slotOpen) {
+            return false;
+        }
+        try {
+            Slot slot = slots[frameIndex % SLOTS];
+            slot.color = ensure(slot.color, "fg-color", SharedImage.Format.RGBA8, w, h);
+            gl.copyUpright(texture, slot.color);
+            boolean hud = haveHudless && slot.hudless != null && slot.hudless.width == w && slot.hudless.height == h;
+            if (hud) {
+                slot.ui = ensure(slot.ui, "fg-ui", SharedImage.Format.RGBA8, w, h);
+                gl.ui(slot.color, slot.hudless, slot.ui);
+            }
+
+            FgSettings s = settings;
+            boolean game = gameFrame;
+            int generated = Math.min(s.mode().generated, multiFrameMax);
+            boolean guides = haveGuides && slot.depth != null && current != null;
+            if (!game || !guides) {
+                generated = 0;
+            }
+            FgNative.Frame f = frame;
+            f.color = slot.color;
+            f.hudless = hud ? slot.hudless : null;
+            f.ui = hud ? slot.ui : null;
+            f.depth = generated > 0 ? slot.depth : null;
+            f.motion = generated > 0 ? slot.motion : null;
+            f.glDone = slot.glDone.vk;
+            f.vkDone = slot.vkDone.vk;
+            f.slot = frameIndex % SLOTS;
+            f.multiFrameCount = generated;
+            f.depthInverted = false;
+            if (generated > 0) {
+                boolean reset = resetNext || previous == null;
+                if (anchor == null || distance(anchor, current) > ANCHOR_RANGE_BLOCKS) {
+                    anchor = new double[] {current.x(), current.y(), current.z()};
+                    reset = true;
+                }
+                if (previous != null && Math.sqrt(sq(current.x() - previous.x()) + sq(current.y() - previous.y())
+                    + sq(current.z() - previous.z())) > TELEPORT_BLOCKS) {
+                    reset = true;
+                }
+                FgMatrices.fill(f, current, previous == null ? current : previous, anchor, s.flipClipY());
+                f.reset = reset;
+                f.jitterX = s.sendJitter() ? jitterX : 0.0f;
+                f.jitterY = s.sendJitter() ? jitterY : 0.0f;
+                f.mvecScaleX = 1.0f / slot.motion.width;
+                f.mvecScaleY = 1.0f / slot.motion.height;
+            } else {
+                f.reset = true;
+            }
+
+            List<SharedImage> imgs = new ArrayList<>(5);
+            for (SharedImage img : new SharedImage[] {f.color, f.hudless, f.ui, f.depth, f.motion}) {
+                if (img != null) {
+                    imgs.add(img);
+                }
+            }
+            int[] textures = new int[imgs.size()];
+            int[] layouts = new int[imgs.size()];
+            for (int i = 0; i < textures.length; i++) {
+                textures[i] = imgs.get(i).glTexture;
+                layouts[i] = GL_LAYOUT_SHADER_READ_ONLY_EXT;
+            }
+            glSignalSemaphoreEXT(slot.glDone.gl, new int[0], textures, layouts);
+            glFlush();
+            fg.submit(f);
+            slot.handed = imgs;
+            frameIndex++;
+            slotOpen = false;
+            presentedThisFrame = true;
+            resetNext = generated == 0;
+            previous = guides ? current : null;
+            current = null;
+            report(generated);
+            return true;
+        } catch (Throwable t) {
+            fail("handing the frame to the present thread failed", t);
+            return false;
+        }
+    }
+
+    /** GlSurface.present: true when this frame went to the mod's swapchain, so SDL must not swap. */
+    public boolean skipSwap() {
+        boolean skip = presentedThisFrame;
+        presentedThisFrame = false;
+        return skip;
+    }
+
+    private SharedImage ensure(SharedImage img, String name, SharedImage.Format format, int w, int h) {
+        if (img != null && img.width == w && img.height == h) {
+            return img;
+        }
+        if (img != null) {
+            img.close();
+        }
+        SharedImage created = new SharedImage(vk, name, format, w, h);
+        VkCommandBuffer cmd = vk.begin();
+        Barriers.apply(cmd, Barriers.release(created, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, vk.queueFamily()));
+        vk.submitAndWait(VK_NULL_HANDLE, VK_NULL_HANDLE);
+        return created;
+    }
+
+    private boolean start() {
+        if (Backend.isVulkan()) {
+            RrStatus.setIfChanged(STATUS, "off: frame generation runs only on the OpenGL backend for now");
+            return false;
+        }
+        RrRuntime rr = RrRuntime.get();
+        VkContext ctx = rr.readyContext();
+        if (ctx == null) {
+            RrStatus.setIfChanged(STATUS, "waiting: starts once DLSS-RR runs (Vulkan device and NGX)");
+            return false;
+        }
+        FgNative n = load(rr.shim());
+        if (n == null) {
+            failure = "shim: " + nativeProblem;
+            RrStatus.set(STATUS, "FAIL: " + failure);
+            return false;
+        }
+        if (sdlWindow == 0 || surfaceWidth <= 0 || surfaceHeight <= 0) {
+            RrStatus.setIfChanged(STATUS, "waiting for the window");
+            return false;
+        }
+        if (ctx.queueCount() < 2) {
+            failure = "the Vulkan queue family has one queue; frame generation needs a second one";
+            RrStatus.set(STATUS, "FAIL: " + failure);
+            return false;
+        }
+        if (!Files.isRegularFile(rr.settings().dllDir().resolve(FgNative.FG_DLL_NAME))) {
+            failure = FgNative.FG_DLL_NAME + " is missing from " + rr.settings().dllDir().toAbsolutePath();
+            RrStatus.set(STATUS, "FAIL: " + failure);
+            return false;
+        }
+        try {
+            FgNative.Capability cap = n.query();
+            RrStatus.set("Frame generation support", String.format(Locale.ROOT,
+                "DLSS-G available=%s, MultiFrameCountMax=%d (%s), needs updated driver=%s, feature init result 0x%x",
+                cap.available(), cap.multiFrameCountMax(), maxText(cap.multiFrameCountMax()),
+                cap.needsUpdatedDriver(), cap.featureInitResult()));
+            if (!cap.available()) {
+                failure = "NGX reports DLSS-G as unavailable (see Frame generation support)";
+                RrStatus.set(STATUS, "FAIL: " + failure);
+                return false;
+            }
+            multiFrameMax = Math.max(1, cap.multiFrameCountMax());
+            long hwnd = SDLProperties.SDL_GetPointerProperty(SDLVideo.SDL_GetWindowProperties(sdlWindow),
+                SDLVideo.SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L);
+            if (hwnd == 0) {
+                failure = "SDL gave no Win32 window handle";
+                RrStatus.set(STATUS, "FAIL: " + failure);
+                return false;
+            }
+            vk = ctx;
+            gl = new FgGl();
+            for (int i = 0; i < SLOTS; i++) {
+                Slot s = new Slot();
+                s.glDone = new SharedSemaphore(ctx);
+                s.vkDone = new SharedSemaphore(ctx);
+                slots[i] = s;
+            }
+            n.start(new FgNative.StartInfo(ctx.instance().address(), ctx.physicalDevice().address(),
+                ctx.device().address(), ctx.vkGetInstanceProcAddr(), ctx.vkGetDeviceProcAddr(), hwnd,
+                ctx.queueFamily(), 1, surfaceWidth, surfaceHeight, vsync, settings.windowMode(),
+                ctx.timestampPeriodNs(), ctx.timestampValidBits()));
+            started = true;
+            frameIndex = 0;
+            slotOpen = false;
+            resetNext = true;
+            previous = null;
+            anchor = null;
+            String note = n.lastError();
+            RrLog.info("Frame generation started: " + settings.mode() + ", swapchain " + surfaceWidth + "x"
+                + surfaceHeight + (note.isEmpty() ? "" : " (" + note + ")"));
+            RrStatus.set(STATUS, "started" + (note.isEmpty() ? "" : " (" + note + ")"));
+            return true;
+        } catch (Throwable t) {
+            fail("start failed", t);
+            return false;
+        }
+    }
+
+    private static String maxText(int max) {
+        return max >= 3 ? "2x, 3x and 4x" : max == 2 ? "2x and 3x" : "2x only";
+    }
+
+    private void report(int generated) {
+        long now = System.nanoTime();
+        if (now - lastStatusNanos < 1_000_000_000L) {
+            return;
+        }
+        lastStatusNanos = now;
+        double[] st = fg.stats();
+        String mode = presentMode((int) st[9]);
+        String text = String.format(Locale.ROOT,
+            "%s: presented %.1f fps (real %.1f, generated %.1f), interval %.2f ms +- %.2f, DLSS-G GPU %.2f ms, "
+                + "ready %.1f ms after submit (queued %.1f), %d generated per real frame%s, dropped late %d, dropped by DLSS-G %d, "
+                + "%s on the %s window, max %s",
+            settings.mode(), st[0], st[1], st[2], st[3], st[4], st[5], st[11], st[12], (int) st[8],
+            generated == 0 ? " (passing through: menu, no RR guides or Present only)" : "", (long) st[6],
+            (long) st[10], mode, st[7] != 0 ? "child" : "game", maxText(multiFrameMax));
+        RrStatus.setQuiet(STATUS, text);
+        if (now - lastLogNanos >= 10_000_000_000L) {
+            lastLogNanos = now;
+            RrLog.info(STATUS + ": " + text);
+        }
+    }
+
+    private static String presentMode(int m) {
+        return switch (m) {
+            case 0 -> "IMMEDIATE";
+            case 1 -> "MAILBOX";
+            case 2 -> "FIFO";
+            case 3 -> "FIFO_RELAXED";
+            default -> "mode " + m;
+        };
+    }
+
+    private void fail(String what, Throwable t) {
+        String detail = t == null ? "" : ": " + t.getMessage();
+        if (t != null) {
+            RrLog.error("Frame generation stopped: " + what, t);
+        } else {
+            RrLog.error("Frame generation stopped: " + what);
+        }
+        failure = what + detail;
+        stop();
+        RrStatus.set(STATUS, "FAIL (press Save in the config screen to retry): " + failure);
+    }
+
+    /** Stops the present thread and frees everything; GL presents again from the next frame. */
+    public void stop() {
+        if (started) {
+            try {
+                if (!fg.flush(WAIT_MS)) {
+                    RrLog.warn("Frame generation: " + fg.lastError());
+                }
+            } catch (Throwable t) {
+                RrLog.warn("Frame generation flush failed: " + t);
+            }
+            try {
+                fg.stop();
+            } catch (Throwable t) {
+                RrLog.warn("Frame generation stop failed: " + t);
+            }
+            started = false;
+        }
+        if (vk != null) {
+            vk.waitIdle();
+        }
+        for (int i = 0; i < SLOTS; i++) {
+            Slot s = slots[i];
+            if (s == null) {
+                continue;
+            }
+            for (SharedImage img : s.images()) {
+                try {
+                    img.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                s.glDone.close();
+                s.vkDone.close();
+            } catch (Throwable ignored) {
+            }
+            slots[i] = null;
+        }
+        if (gl != null) {
+            try {
+                gl.close();
+            } catch (Throwable ignored) {
+            }
+            gl = null;
+        }
+        vk = null;
+        slotOpen = false;
+        presentedThisFrame = false;
+        previous = null;
+        current = null;
+    }
+
+    /** Called when the RR runtime tears its Vulkan device down. */
+    public void shutdown() {
+        stop();
+        fg = null;
+        nativeProblem = null;
+    }
+
+    private static double distance(double[] a, CameraView v) {
+        return Math.sqrt(sq(v.x() - a[0]) + sq(v.y() - a[1]) + sq(v.z() - a[2]));
+    }
+
+    private static double sq(double d) {
+        return d * d;
+    }
+}

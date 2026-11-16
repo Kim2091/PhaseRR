@@ -1,0 +1,64 @@
+cmake_minimum_required(VERSION 3.20)
+project(rr_shim LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(NOT WIN32)
+  message(FATAL_ERROR "rr_shim is Windows-only.")
+endif()
+
+# The NGX / DLSS SDK is never part of this tree. Point NGX_SDK_DIR at a local SDK root (the
+# directory with include/ and lib/), e.g. a checkout of https://github.com/NVIDIA/DLSS.
+set(NGX_SDK_DIR "$ENV{NGX_SDK_DIR}" CACHE PATH "Root of the NGX / DLSS SDK")
+set(VULKAN_INCLUDE_DIR "C:/VulkanSDK/1.4.357.0/Include" CACHE PATH "Directory containing vulkan/vulkan.h")
+
+if(NOT NGX_SDK_DIR)
+  message(FATAL_ERROR "Set NGX_SDK_DIR to an NGX SDK root (see README.md).")
+endif()
+if(NOT EXISTS "${NGX_SDK_DIR}/include/nvsdk_ngx_helpers_dlssd_vk.h")
+  message(FATAL_ERROR "${NGX_SDK_DIR}/include has no nvsdk_ngx_helpers_dlssd_vk.h")
+endif()
+if(NOT EXISTS "${NGX_SDK_DIR}/include/nvsdk_ngx_helpers_dlssg_vk.h")
+  message(FATAL_ERROR "${NGX_SDK_DIR}/include has no nvsdk_ngx_helpers_dlssg_vk.h (DLSS Frame Generation)")
+endif()
+if(NOT EXISTS "${VULKAN_INCLUDE_DIR}/vulkan/vulkan.h")
+  message(FATAL_ERROR "vulkan/vulkan.h was not found under ${VULKAN_INCLUDE_DIR}")
+endif()
+
+# nvsdk_ngx_d.lib is built against the dynamic CRT (/MD).
+find_library(NGX_LIBRARY
+  NAMES nvsdk_ngx_d
+  PATHS "${NGX_SDK_DIR}/lib/Windows_x86_64/x64" "${NGX_SDK_DIR}/lib/x64"
+  NO_DEFAULT_PATH
+)
+if(NOT NGX_LIBRARY)
+  message(FATAL_ERROR "Could not find nvsdk_ngx_d.lib under ${NGX_SDK_DIR}")
+endif()
+
+add_library(rr_shim SHARED src/rr_shim.cpp src/fg_shim.cpp)
+
+target_include_directories(rr_shim PRIVATE
+  include
+  "${NGX_SDK_DIR}/include"
+  "${VULKAN_INCLUDE_DIR}"
+)
+
+target_compile_definitions(rr_shim PRIVATE
+  RR_SHIM_BUILD
+  WIN32_LEAN_AND_MEAN
+  NOMINMAX
+  UNICODE
+  _UNICODE
+)
+
+# Vulkan is reached only through the vkGetInstanceProcAddr/vkGetDeviceProcAddr pointers the
+# caller passes; vulkan-1.lib is not linked.
+target_link_libraries(rr_shim PRIVATE "${NGX_LIBRARY}" advapi32 user32 version)
+
+if(MSVC)
+  target_compile_options(rr_shim PRIVATE /W4 /permissive- /EHsc)
+  set_property(TARGET rr_shim PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+endif()
+
+set_target_properties(rr_shim PROPERTIES OUTPUT_NAME "rr_shim" PREFIX "")
