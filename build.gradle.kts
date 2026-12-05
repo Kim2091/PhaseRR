@@ -74,11 +74,16 @@ val harness: SourceSet by sourceSets.creating {
 }
 
 val lwjglDir = file(providers.gradleProperty("harness_lwjgl_dir").orElse("harness-libs/lwjgl").get())
+val isWindowsHost = System.getProperty("os.name").lowercase().startsWith("windows")
+val lwjglNatives = if (isWindowsHost) "natives-windows" else "natives-linux"
+// The shim the harness loads: native/build/Release (Windows) or native/build-linux/Release (Linux, build.sh).
+val harnessShimDir = providers.gradleProperty("harness_shim_dir")
+    .orElse(if (isWindowsHost) "native/build/Release" else "native/build-linux/Release")
 val lwjglVersion = "3.4.3"
 val harnessLwjgl = files(listOf("lwjgl", "lwjgl-opengl", "lwjgl-vulkan", "lwjgl-sdl").flatMap { m ->
     listOf(
         lwjglDir.resolve("$m/$lwjglVersion/$m-$lwjglVersion.jar"),
-        lwjglDir.resolve("$m-natives-windows/$lwjglVersion/$m-natives-windows-$lwjglVersion.jar"),
+        lwjglDir.resolve("$m-$lwjglNatives/$lwjglVersion/$m-$lwjglNatives-$lwjglVersion.jar"),
     )
 })
 
@@ -94,7 +99,7 @@ tasks.register<JavaExec>("runHarness") {
     val logDir = layout.buildDirectory.dir("harness").get().asFile
     args(
         file(providers.gradleProperty("harness_dll_dir").orElse("harness-libs/dlss").get()).absolutePath,
-        file(providers.gradleProperty("harness_shim_dir").get()).absolutePath,
+        file(harnessShimDir.get()).absolutePath,
         logDir.absolutePath,
         providers.gradleProperty("harness_validation").get(),
     )
@@ -115,7 +120,7 @@ tasks.register<JavaExec>("runVulkanHarness") {
     val logDir = layout.buildDirectory.dir("harness-vulkan").get().asFile
     args(
         file(providers.gradleProperty("harness_dll_dir").orElse("harness-libs/dlss").get()).absolutePath,
-        file(providers.gradleProperty("harness_shim_dir").get()).absolutePath,
+        file(harnessShimDir.get()).absolutePath,
         logDir.absolutePath,
         providers.gradleProperty("harness_validation").get(),
     )

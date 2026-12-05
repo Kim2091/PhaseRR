@@ -115,7 +115,7 @@ public final class ConfigMigrationCheck {
         Path newDir = root.resolve("cfg").resolve("phaserr");
         String abs = ConfigMigration.migratedDllDir(oldDir.toString(), oldDir, newDir);
         expect(newDir.toString().equals(abs), "absolute old folder gave " + abs, wrong);
-        String slash = ConfigMigration.migratedDllDir(oldDir + "\\ ", oldDir, newDir);
+        String slash = ConfigMigration.migratedDllDir(oldDir + java.io.File.separator + " ", oldDir, newDir);
         expect(newDir.toString().equals(slash), "old folder with a trailing separator gave " + slash, wrong);
         Path relOld = Path.of("config", ConfigMigration.OLD_DIR);
         String rel = ConfigMigration.migratedDllDir(relOld.toString(), relOld, Path.of("config", "phaserr"));

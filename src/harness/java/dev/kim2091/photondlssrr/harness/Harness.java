@@ -4,6 +4,7 @@ import static org.lwjgl.opengl.GL20.glUniform1f;
 import static org.lwjgl.sdl.SDLInit.*;
 import static org.lwjgl.sdl.SDLVideo.*;
 
+import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgMode;
@@ -27,7 +28,7 @@ public final class Harness {
 
     public static void main(String[] args) {
         if (args.length < 3) {
-            System.err.println("usage: Harness <dir with nvngx_dlssd.dll> <dir with rr_shim.dll> <log dir> [validation]");
+            System.err.println("usage: Harness <dir with the NVIDIA RR library> <dir with the shim> <log dir> [validation]");
             System.exit(2);
         }
         Path dllDir = Path.of(args[0]);
@@ -79,10 +80,15 @@ public final class Harness {
             outH, 0.5f, Math.min(frames, 60), true, true);
         int fgFrames = Integer.getInteger("photondlssrr.harness.fgFrames", 150);
         boolean fg = true;
-        for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X4}) {
-            FrameGenTest.Result r = FrameGenTest.run(rt, window, mode, 1920, 1080, 0.5f, fgFrames);
-            System.out.println(r.summary());
-            fg &= r.pass();
+        // Frame generation presents through a Win32 window; the Linux shim only stubs it out.
+        if (Platform.WINDOWS) {
+            for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X4}) {
+                FrameGenTest.Result r = FrameGenTest.run(rt, window, mode, 1920, 1080, 0.5f, fgFrames);
+                System.out.println(r.summary());
+                fg &= r.pass();
+            }
+        } else {
+            System.out.println("Frame generation: skipped (Windows-only)");
         }
         rt.teardown();
 
@@ -101,7 +107,7 @@ public final class Harness {
             + (iris112.pass() ? "PASS" : "FAIL") + ", matrices " + (matrices ? "PASS" : "FAIL") + ", pose delta "
             + (poseDelta ? "PASS" : "FAIL") + ", depth upscale " + (depth ? "PASS" : "FAIL") + ", map budget "
             + (mapBudget ? "PASS" : "FAIL") + ", config migration " + (migration ? "PASS" : "FAIL") + ", frame generation "
-            + (fg ? "PASS" : "FAIL") + " ====");
+            + (Platform.WINDOWS ? (fg ? "PASS" : "FAIL") : "SKIPPED") + " ====");
 
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);

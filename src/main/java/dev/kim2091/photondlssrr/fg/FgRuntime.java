@@ -5,6 +5,7 @@ import static org.lwjgl.opengl.GL11C.glFlush;
 import static org.lwjgl.vulkan.VK10.*;
 
 import dev.kim2091.photondlssrr.core.Backend;
+import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
@@ -399,7 +400,12 @@ public final class FgRuntime {
             RrStatus.set(STATUS, "FAIL: " + failure);
             return false;
         }
-        if (!Files.isRegularFile(rr.settings().dllDir().resolve(FgNative.FG_DLL_NAME))) {
+        if (!Platform.WINDOWS) {
+            failure = "DLSS Frame Generation is Windows-only for now (it presents through a Win32 window)";
+            RrStatus.set(STATUS, "FAIL: " + failure);
+            return false;
+        }
+        if (Ngx.findNvidiaLibrary(rr.settings().dllDir(), FgNative.FG_DLL_NAME) == null) {
             failure = FgNative.FG_DLL_NAME + " is missing from " + rr.settings().dllDir().toAbsolutePath();
             RrStatus.set(STATUS, "FAIL: " + failure);
             return false;

@@ -243,11 +243,7 @@ public final class VkContext implements AutoCloseable {
 
             Set<String> available = deviceExtensionNames(stack, pd);
             Set<String> enable = new LinkedHashSet<>();
-            for (String ext : List.of(
-                KHRExternalMemory.VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME,
-                KHRExternalMemoryWin32.VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,
-                KHRExternalSemaphore.VK_KHR_EXTERNAL_SEMAPHORE_EXTENSION_NAME,
-                KHRExternalSemaphoreWin32.VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME)) {
+            for (String ext : ExternalHandles.deviceExtensions()) {
                 if (!available.contains(ext)) {
                     throw new IllegalStateException("device extension " + ext + " is not supported");
                 }

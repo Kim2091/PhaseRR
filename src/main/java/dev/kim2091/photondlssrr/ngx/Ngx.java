@@ -2,6 +2,7 @@ package dev.kim2091.photondlssrr.ngx;
 
 import static java.lang.foreign.ValueLayout.*;
 
+import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrLog;
 
 import java.lang.foreign.Arena;
@@ -10,16 +11,26 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** FFM bindings to rr_shim.dll. The DLL is built locally and loaded from the configured folder. */
+/**
+ * FFM bindings to the native shim (rr_shim.dll on Windows, librr_shim.so on Linux). It is built locally and
+ * loaded from the configured folder.
+ */
 public final class Ngx {
-    public static final String SHIM_NAME = "rr_shim.dll";
-    public static final String RR_DLL_NAME = "nvngx_dlssd.dll";
+    public static final String SHIM_NAME = Platform.WINDOWS ? "rr_shim.dll" : "librr_shim.so";
+    /** NVIDIA's RR library as NGX looks for it; on Linux it carries a version suffix (.so.310.x.y). */
+    public static final String RR_DLL_NAME = Platform.WINDOWS ? "nvngx_dlssd.dll" : "libnvidia-ngx-dlssd.so.*";
+    /** NGX takes wchar_t paths: UTF-16 on Windows, UTF-32 on Linux. */
+    private static final Charset WCHAR = Platform.WINDOWS ? StandardCharsets.UTF_16LE : Charset.forName("UTF-32LE");
+    private static final int WCHAR_SIZE = Platform.WINDOWS ? 2 : 4;
     public static final int ABI_VERSION = 3;
 
     public static final int MODE_DLAA = 0;
@@ -85,6 +96,45 @@ public final class Ngx {
     private static MethodHandle bind(Linker linker, SymbolLookup lib, String name, FunctionDescriptor fd) {
         MemorySegment sym = lib.find(name).orElseThrow(() -> new IllegalStateException(SHIM_NAME + " has no " + name));
         return linker.downcallHandle(sym, fd);
+    }
+
+    /**
+     * The NVIDIA library named by name (an exact file name, or a prefix ending in ".*" for Linux's
+     * versioned .so names) in dir, or null when there is none.
+     */
+    public static Path findNvidiaLibrary(Path dir, String name) {
+        if (!name.endsWith("*")) {
+            Path p = dir.resolve(name);
+            return Files.isRegularFile(p) ? p : null;
+        }
+        String prefix = name.substring(0, name.length() - 1);
+        if (!Files.isDirectory(dir)) {
+            return null;
+        }
+        Path best = null;
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, prefix + "*")) {
+            for (Path p : files) {
+                if (Files.isRegularFile(p) && (best == null || p.getFileName().toString()
+                    .compareTo(best.getFileName().toString()) > 0)) {
+                    best = p;
+                }
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return best;
+    }
+
+    /** The RR library in dir, or null. */
+    public static Path findRrLibrary(Path dir) {
+        return findNvidiaLibrary(dir, RR_DLL_NAME);
+    }
+
+    private static MemorySegment wideString(Arena a, String s) {
+        byte[] bytes = s.getBytes(WCHAR);
+        MemorySegment seg = a.allocate(bytes.length + WCHAR_SIZE, WCHAR_SIZE);
+        MemorySegment.copy(bytes, 0, seg, JAVA_BYTE, 0, bytes.length);
+        return seg;
     }
 
     /** Loads the shim from dir, or returns null with the reason in reasonOut. */
@@ -163,8 +213,8 @@ public final class Ngx {
     public void init(long instance, long physicalDevice, long device, long gipa, long gdpa, Path dllDir, Path logDir,
                      boolean verbose) {
         try (Arena a = Arena.ofConfined()) {
-            MemorySegment dll = a.allocateFrom(dllDir.toAbsolutePath().toString(), StandardCharsets.UTF_16LE);
-            MemorySegment log = a.allocateFrom(logDir.toAbsolutePath().toString(), StandardCharsets.UTF_16LE);
+            MemorySegment dll = wideString(a, dllDir.toAbsolutePath().toString());
+            MemorySegment log = wideString(a, logDir.toAbsolutePath().toString());
             verboseLog = verbose;
             int ok = (int) init.invokeExact(instance, physicalDevice, device, gipa, gdpa, dll, log, verbose ? 1 : 0);
             drainLog();

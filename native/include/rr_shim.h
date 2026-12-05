@@ -6,11 +6,17 @@
 
 #include <stdint.h>
 
+#if defined(_WIN32)
 #ifdef RR_SHIM_BUILD
 #define RR_API extern "C" __declspec(dllexport)
 #else
 #define RR_API extern "C" __declspec(dllimport)
 #endif
+#else
+#define RR_API extern "C" __attribute__((visibility("default")))
+#endif
+
+#include <wchar.h>
 
 #define RR_SHIM_ABI_VERSION 3
 
@@ -69,8 +75,9 @@ RR_API int rr_device_extensions(uint64_t instance, uint64_t physical_device, cha
 RR_API int rr_feature_requirements(uint64_t instance, uint64_t physical_device, int* supported_bits,
                                    int* min_hw_arch);
 
-// Initialises NGX on the caller's Vulkan objects. dll_dir is searched for nvngx_dlssd.dll;
-// log_dir receives NGX's own log files.
+// Initialises NGX on the caller's Vulkan objects. dll_dir is searched for nvngx_dlssd.dll (Windows) or
+// libnvidia-ngx-dlssd.so.* (Linux); log_dir receives NGX's own log files. Both are wchar_t strings: UTF-16
+// on Windows, UTF-32 on Linux.
 RR_API int rr_init(uint64_t instance, uint64_t physical_device, uint64_t device, uint64_t gipa,
                    uint64_t gdpa, const wchar_t* dll_dir, const wchar_t* log_dir, int verbose_log);
 

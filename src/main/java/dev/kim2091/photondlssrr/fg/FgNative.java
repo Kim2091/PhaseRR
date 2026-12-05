@@ -14,10 +14,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** FFM bindings to the frame generation half of rr_shim.dll (fg_shim.h). */
+/** FFM bindings to the frame generation half of the shim (fg_shim.h). */
 public final class FgNative {
     public static final int ABI_VERSION = 1;
-    public static final String FG_DLL_NAME = "nvngx_dlssg.dll";
+    public static final String FG_DLL_NAME = dev.kim2091.photondlssrr.core.Platform.WINDOWS ? "nvngx_dlssg.dll"
+        : "libnvidia-ngx-dlssg.so.*";
 
     static final int START_INFO_SIZE = 80;
     static final int FRAME_SIZE = 528;
