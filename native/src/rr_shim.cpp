@@ -20,11 +20,9 @@
 
 #include "nvsdk_ngx_vk.h"
 #include "nvsdk_ngx_helpers_vk.h"
-#include "nvsdk_ngx_helpers_dlssd.h"
 #include "nvsdk_ngx_helpers_dlssd_vk.h"
-#if defined(_WIN32)
+// NGX_DLSSD_GET_OPTIMAL_SETTINGS lives here; the header builds without D3D on Linux too.
 #include "nvsdk_ngx_helpers_dlssd_d3d.h"
-#endif
 
 #include "ngx_shared.h"
 

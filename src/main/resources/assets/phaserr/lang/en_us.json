@@ -31,7 +31,7 @@
   "phaserr.config.about.endorsement": "This mod is not sponsored or endorsed by NVIDIA.",
   "phaserr.config.about.licence": "Licence: the mod is Apache-2.0 (LICENSE and NOTICE in the jar's META-INF).",
   "phaserr.config.about.shim_licence": "The shim (rr_shim.dll, librr_shim.so on Linux) contains NVIDIA SDK object code and is not under Apache-2.0: it is under NVIDIA-protective binary terms (licenses/rr_shim-binary-terms.txt).",
-  "phaserr.config.about.dlls": "nvngx_dlssd.dll and nvngx_dlssg.dll (libnvidia-ngx-dlssd.so on Linux) are NVIDIA's and do not come with the mod; get them from NVIDIA.",
+  "phaserr.config.about.dlls": "nvngx_dlssd.dll and nvngx_dlssg.dll (libnvidia-ngx-dlssd.so and libnvidia-ngx-dlssg.so on Linux) are NVIDIA's and do not come with the mod; get them from NVIDIA.",
   "phaserr.config.status.empty": "The probe has not run yet. It runs on the first OpenGL frame.",
   "phaserr.config.rr_mode": "RR mode",
   "phaserr.config.rr_mode.tooltip": "Scale mode NGX is told to use. Auto follows the pack's DLSS-RR Mode (Iris shader menu > Post-Processing > DLSS Ray Reconstruction Settings). The render size always comes from the pack. Detected: %s",

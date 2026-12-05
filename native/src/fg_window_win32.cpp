@@ -86,7 +86,7 @@ namespace {
 
         bool hasChild() const override { return child_ != nullptr; }
 
-        void resize(uint32_t, uint32_t) override {
+        void resize(uint32_t, uint32_t, uint32_t, uint32_t) override {
             if (child_) {
                 RECT rc = {};
                 GetClientRect(game_, &rc);

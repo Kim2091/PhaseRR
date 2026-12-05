@@ -94,8 +94,9 @@ RR_API int fg_query(int* available, int* multi_frame_count_max, int* needs_updat
 // Creates the swapchain and starts the present thread. Call on the thread that owns the window.
 RR_API int fg_start(const fg_start_info* info);
 
-// New swapchain size or vsync; the present thread recreates the swapchain before its next present.
-RR_API int fg_resize(uint32_t width, uint32_t height, int vsync);
+// New swapchain size (pixels), window size in window coordinates (as fg_start_info's logical size; 0 when
+// unknown) or vsync; the present thread recreates the swapchain before its next present.
+RR_API int fg_resize(uint32_t width, uint32_t height, uint32_t logical_width, uint32_t logical_height, int vsync);
 
 // Waits until the slot's images are free for GL (the present thread has generated from them). Returns 1
 // when GL must wait on the slot's vk_done semaphore first, 2 when it must not, 0 on failure or timeout.

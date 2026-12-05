@@ -54,7 +54,8 @@ public final class FgNative {
             FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_INT));
         query = bind(linker, lib, "fg_query", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
         start = bind(linker, lib, "fg_start", FunctionDescriptor.of(JAVA_INT, ADDRESS));
-        resize = bind(linker, lib, "fg_resize", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
+        resize = bind(linker, lib, "fg_resize",
+            FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
         beginSlot = bind(linker, lib, "fg_begin_slot", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT));
         submit = bind(linker, lib, "fg_submit", FunctionDescriptor.of(JAVA_INT, ADDRESS));
         flush = bind(linker, lib, "fg_flush", FunctionDescriptor.of(JAVA_INT, JAVA_INT));
@@ -177,9 +178,10 @@ public final class FgNative {
         }
     }
 
-    public void resize(int width, int height, boolean vsync) {
+    /** width x height in pixels; logicalWidth x logicalHeight in window coordinates, 0 when unknown. */
+    public void resize(int width, int height, int logicalWidth, int logicalHeight, boolean vsync) {
         try {
-            int ok = (int) resize.invokeExact(width, height, vsync ? 1 : 0);
+            int ok = (int) resize.invokeExact(width, height, logicalWidth, logicalHeight, vsync ? 1 : 0);
             if (ok == 0) {
                 throw new IllegalStateException(lastError());
             }

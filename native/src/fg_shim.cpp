@@ -1345,13 +1345,13 @@ RR_API int fg_start(const fg_start_info* info) {
     }
 }
 
-RR_API int fg_resize(uint32_t width, uint32_t height, int vsync) {
+RR_API int fg_resize(uint32_t width, uint32_t height, uint32_t logical_width, uint32_t logical_height, int vsync) {
     if (g == nullptr) {
         setError("frame generation is not started");
         return 0;
     }
     try {
-        g->window->resize(width, height);
+        g->window->resize(width, height, logical_width, logical_height);
     } catch (const std::exception& e) {
         setError(e.what());
         return 0;

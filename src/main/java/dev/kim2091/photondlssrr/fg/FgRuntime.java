@@ -176,7 +176,9 @@ public final class FgRuntime {
         vsync = vsyncOn;
         if (started) {
             try {
-                fg.resize(width, height, vsyncOn);
+                // The logical size too: on Wayland a move to a monitor with another scale changes it.
+                NativeWindow win = nativeWindow(window);
+                fg.resize(width, height, win.logicalWidth(), win.logicalHeight(), vsyncOn);
             } catch (Throwable t) {
                 fail("resize failed", t);
             }

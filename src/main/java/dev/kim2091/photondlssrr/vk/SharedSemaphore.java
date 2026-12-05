@@ -45,9 +45,8 @@ public final class SharedSemaphore implements AutoCloseable {
             boolean imported = false;
             int glSem = 0;
             try {
-                while (GL11.glGetError() != GL11.GL_NO_ERROR) {
-                    // Errors left by other GL code would be blamed on the import below.
-                }
+                // Errors left by other GL code would be blamed on the import below.
+                dev.kim2091.photondlssrr.gl.GlInterop.drainErrors();
                 glSem = EXTSemaphore.glGenSemaphoresEXT();
                 ExternalHandles.importSemaphore(glSem, handle);
                 imported = GL11.glGetError() == GL11.GL_NO_ERROR;

@@ -133,7 +133,7 @@ namespace {
 
         bool hasChild() const override { return child_ != 0; }
 
-        void resize(uint32_t, uint32_t) override {
+        void resize(uint32_t, uint32_t, uint32_t, uint32_t) override {
             if (child_ == 0) {
                 return;
             }
@@ -189,7 +189,6 @@ namespace {
     constexpr uint32_t kSurfaceDestroy = 0;
     constexpr uint32_t kSurfaceSetInputRegion = 5;
     constexpr uint32_t kSurfaceCommit = 6;
-    constexpr uint32_t kSurfaceSetBufferScale = 8;
     constexpr uint32_t kRegionDestroy = 0;
     constexpr uint32_t kViewporterDestroy = 0;
     constexpr uint32_t kViewporterGetViewport = 1;
@@ -269,38 +268,20 @@ namespace {
     // nothing here dispatches SDL's events.
     class WaylandWindow final : public FgWindow {
     public:
-        WaylandWindow(wl_display* display, wl_surface* game, uint32_t width, uint32_t height, uint32_t logicalWidth)
-            : display_(display), game_(game), viewporterTypes_(w_.surfaceInterface), width_(width), height_(height) {
-            scale_ = (logicalWidth > 0 && width > 0) ? static_cast<double>(width) / logicalWidth : 1.0;
-            queue_ = w_.createQueue(display_);
-            auto* wrapper = static_cast<wl_proxy*>(w_.createWrapper(display_));
-            if (queue_ == nullptr || wrapper == nullptr) {
-                fail("could not create a Wayland event queue");
-            }
-            w_.setQueue(wrapper, queue_);
-            registry_ = w_.marshal(wrapper, kDisplayGetRegistry, w_.registryInterface, w_.version(wrapper), 0,
-                                   nullptr);
-            w_.destroyWrapper(wrapper);
-            static const RegistryListener listener = {&WaylandWindow::global, &WaylandWindow::globalRemove};
-            w_.addListener(registry_, reinterpret_cast<void (**)(void)>(const_cast<RegistryListener*>(&listener)),
-                           this);
-            if (w_.roundtripQueue(display_, queue_) < 0) {
-                fail("Wayland roundtrip failed (error " + std::to_string(w_.getError(display_)) + ")");
-            }
-            if (compositor_ == nullptr) {
-                fail("the Wayland compositor offers no wl_compositor");
+        WaylandWindow(wl_display* display, wl_surface* game, uint32_t width, uint32_t height, uint32_t logicalWidth,
+                      uint32_t logicalHeight)
+            : display_(display), game_(game), viewporterTypes_(w_.surfaceInterface) {
+            setSize(width, height, logicalWidth, logicalHeight);
+            try {
+                connect();
+            } catch (...) {
+                // The destructor does not run for a constructor that throws.
+                release();
+                throw;
             }
         }
 
-        ~WaylandWindow() override {
-            destroyChild();
-            if (viewporter_) w_.marshal(viewporter_, kViewporterDestroy, nullptr, 1, kMarshalDestroy);
-            if (subcompositor_) w_.marshal(subcompositor_, kSubcompositorDestroy, nullptr, 1, kMarshalDestroy);
-            if (compositor_) w_.destroyProxy(compositor_);
-            if (registry_) w_.destroyProxy(registry_);
-            w_.flush(display_);
-            if (queue_) w_.destroyQueue(queue_);
-        }
+        ~WaylandWindow() override { release(); }
 
         std::string gameSurfaceProblem() const override {
             return "on Wayland the game's surface belongs to its EGL context; frame generation presents into a "
@@ -315,6 +296,7 @@ namespace {
             if (subcompositor_ == nullptr) {
                 fail("the Wayland compositor offers no wl_subcompositor");
             }
+            checkScalable();
             const uint32_t cv = w_.version(compositor_);
             surface_ = w_.marshal(compositor_, kCompositorCreateSurface, w_.surfaceInterface, cv, 0, nullptr);
             sub_ = w_.marshal(subcompositor_, kSubcompositorGetSubsurface, w_.subsurfaceInterface,
@@ -330,11 +312,6 @@ namespace {
                 viewport_ = w_.marshal(viewporter_, kViewporterGetViewport, &viewporterTypes_.viewport, 1, 0,
                                        nullptr, surface_);
                 setDestination();
-            } else {
-                const int integerScale = static_cast<int>(std::lround(scale_));
-                if (integerScale > 1 && cv >= 3) {
-                    w_.marshal(surface_, kSurfaceSetBufferScale, nullptr, cv, 0, integerScale);
-                }
             }
             w_.marshal(surface_, kSurfaceCommit, nullptr, cv, 0);
             // The subsurface and its position are parent state: they take effect on the parent's commit.
@@ -362,12 +339,12 @@ namespace {
 
         bool hasChild() const override { return surface_ != nullptr; }
 
-        // Called with the drawable (pixel) size. The viewport maps the swapchain's pixels onto the game
-        // window's logical size, so HiDPI and fractional scales match the window below.
-        void resize(uint32_t width, uint32_t height) override {
-            if (width > 0 && height > 0) {
-                width_ = width;
-                height_ = height;
+        // The viewport maps the swapchain's pixels onto the game window's logical size, so HiDPI and
+        // fractional scales match the window below, also after the window moves to another scale.
+        void resize(uint32_t width, uint32_t height, uint32_t logicalWidth, uint32_t logicalHeight) override {
+            setSize(width, height, logicalWidth, logicalHeight);
+            if (surface_ != nullptr) {
+                checkScalable();
             }
             setDestination();
             // Drain the private queue (surface enter/leave events) so it does not grow.
@@ -376,6 +353,61 @@ namespace {
         }
 
     private:
+        void connect() {
+            queue_ = w_.createQueue(display_);
+            auto* wrapper = static_cast<wl_proxy*>(w_.createWrapper(display_));
+            if (queue_ == nullptr || wrapper == nullptr) {
+                fail("could not create a Wayland event queue");
+            }
+            w_.setQueue(wrapper, queue_);
+            registry_ = w_.marshal(wrapper, kDisplayGetRegistry, w_.registryInterface, w_.version(wrapper), 0,
+                                   nullptr);
+            w_.destroyWrapper(wrapper);
+            static const RegistryListener listener = {&WaylandWindow::global, &WaylandWindow::globalRemove};
+            w_.addListener(registry_, reinterpret_cast<void (**)(void)>(const_cast<RegistryListener*>(&listener)),
+                           this);
+            if (w_.roundtripQueue(display_, queue_) < 0) {
+                fail("Wayland roundtrip failed (error " + std::to_string(w_.getError(display_)) + ")");
+            }
+            if (compositor_ == nullptr) {
+                fail("the Wayland compositor offers no wl_compositor");
+            }
+        }
+
+        void release() {
+            destroyChild();
+            if (viewporter_) w_.marshal(viewporter_, kViewporterDestroy, nullptr, 1, kMarshalDestroy);
+            if (subcompositor_) w_.marshal(subcompositor_, kSubcompositorDestroy, nullptr, 1, kMarshalDestroy);
+            if (compositor_) w_.destroyProxy(compositor_);
+            if (registry_) w_.destroyProxy(registry_);
+            viewporter_ = subcompositor_ = compositor_ = registry_ = nullptr;
+            w_.flush(display_);
+            if (queue_) w_.destroyQueue(queue_);
+            queue_ = nullptr;
+        }
+
+        void setSize(uint32_t width, uint32_t height, uint32_t logicalWidth, uint32_t logicalHeight) {
+            if (width == 0 || height == 0) {
+                return;
+            }
+            width_ = width;
+            height_ = height;
+            // Without a logical size (SDL could not say), assume scale 1.
+            logicalWidth_ = logicalWidth > 0 ? logicalWidth : width;
+            logicalHeight_ = logicalHeight > 0 ? logicalHeight : height;
+        }
+
+        // Without wp_viewporter the subsurface is buffer-sized in window coordinates, and a buffer scale
+        // would have to divide the swapchain size exactly (else wl_surface.invalid_size ends the game's
+        // connection), so only scale 1 works there.
+        void checkScalable() const {
+            if (viewporter_ == nullptr && (logicalWidth_ != width_ || logicalHeight_ != height_)) {
+                fail("the Wayland compositor offers no wp_viewporter, needed at a display scale other than 1 ("
+                     + std::to_string(width_) + "x" + std::to_string(height_) + " pixels in a "
+                     + std::to_string(logicalWidth_) + "x" + std::to_string(logicalHeight_) + " window)");
+            }
+        }
+
         struct RegistryListener {
             void (*global)(void*, wl_proxy*, uint32_t, const char*, uint32_t);
             void (*globalRemove)(void*, wl_proxy*, uint32_t);
@@ -404,9 +436,8 @@ namespace {
             if (viewport_ == nullptr) {
                 return;
             }
-            const int lw = std::max(1, static_cast<int>(std::lround(width_ / scale_)));
-            const int lh = std::max(1, static_cast<int>(std::lround(height_ / scale_)));
-            w_.marshal(viewport_, kViewportSetDestination, nullptr, 1, 0, lw, lh);
+            w_.marshal(viewport_, kViewportSetDestination, nullptr, 1, 0, static_cast<int32_t>(logicalWidth_),
+                       static_cast<int32_t>(logicalHeight_));
         }
 
         VkSurfaceKHR surfaceOn(VkInstance instance, PFN_vkGetInstanceProcAddr gipa, wl_surface* surface) {
@@ -423,7 +454,6 @@ namespace {
         wl_display* display_;
         wl_surface* game_;
         ViewporterInterfaces viewporterTypes_;
-        double scale_ = 1.0;
         wl_event_queue* queue_ = nullptr;
         wl_proxy* registry_ = nullptr;
         wl_proxy* compositor_ = nullptr;
@@ -432,8 +462,10 @@ namespace {
         wl_proxy* surface_ = nullptr;
         wl_proxy* sub_ = nullptr;
         wl_proxy* viewport_ = nullptr;
-        uint32_t width_;
-        uint32_t height_;
+        uint32_t width_ = 1;
+        uint32_t height_ = 1;
+        uint32_t logicalWidth_ = 1;
+        uint32_t logicalHeight_ = 1;
     };
 
 } // namespace
@@ -451,7 +483,7 @@ std::unique_ptr<FgWindow> FgWindow::create(const fg_start_info& info) {
             }
             return std::make_unique<WaylandWindow>(reinterpret_cast<wl_display*>(info.display),
                                                    reinterpret_cast<wl_surface*>(info.window), info.width,
-                                                   info.height, info.logical_width);
+                                                   info.height, info.logical_width, info.logical_height);
         default:
             fail("frame generation on Linux needs an X11 or Wayland window (window system "
                  + std::to_string(info.window_system) + ")");

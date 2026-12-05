@@ -38,6 +38,7 @@ public:
 
     virtual bool hasChild() const = 0;
 
-    // The game window's drawable size changed to width x height pixels; the child follows it.
-    virtual void resize(uint32_t width, uint32_t height) = 0;
+    // The game window is now width x height pixels and logicalWidth x logicalHeight in window
+    // coordinates (0 when unknown); the child follows it. Throws when the child cannot follow.
+    virtual void resize(uint32_t width, uint32_t height, uint32_t logicalWidth, uint32_t logicalHeight) = 0;
 };
