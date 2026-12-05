@@ -6,19 +6,15 @@ import static org.lwjgl.vulkan.VK11.*;
 
 import java.nio.LongBuffer;
 
-import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.EXTSemaphore;
-import org.lwjgl.opengl.EXTSemaphoreWin32;
-import org.lwjgl.opengl.EXTMemoryObjectWin32;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.KHRExternalSemaphoreWin32;
 import org.lwjgl.vulkan.VkExportSemaphoreCreateInfo;
 import org.lwjgl.vulkan.VkExternalSemaphoreProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceExternalSemaphoreInfo;
 import org.lwjgl.vulkan.VkSemaphoreCreateInfo;
-import org.lwjgl.vulkan.VkSemaphoreGetWin32HandleInfoKHR;
 
-/** A binary Vulkan semaphore exported as an opaque Win32 handle and imported into GL. */
+/** A binary Vulkan semaphore exported as an opaque Win32 handle or file descriptor and imported into GL. */
 public final class SharedSemaphore implements AutoCloseable {
     private final VkContext ctx;
     public final long vk;
@@ -29,35 +25,42 @@ public final class SharedSemaphore implements AutoCloseable {
         try (MemoryStack stack = stackPush()) {
             VkPhysicalDeviceExternalSemaphoreInfo info = VkPhysicalDeviceExternalSemaphoreInfo.calloc(stack)
                 .sType$Default()
-                .handleType(VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT);
+                .handleType(ExternalHandles.SEMAPHORE_HANDLE_TYPE);
             VkExternalSemaphoreProperties props = VkExternalSemaphoreProperties.calloc(stack).sType$Default();
             vkGetPhysicalDeviceExternalSemaphoreProperties(ctx.physicalDevice(), info, props);
             if ((props.externalSemaphoreFeatures() & VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT) == 0) {
-                throw new IllegalStateException("opaque Win32 semaphores are not exportable on this device");
+                throw new IllegalStateException("semaphores are not exportable as an " + ExternalHandles.HANDLE_KIND
+                    + " on this device");
             }
 
             VkExportSemaphoreCreateInfo export = VkExportSemaphoreCreateInfo.calloc(stack)
                 .sType$Default()
-                .handleTypes(VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT);
+                .handleTypes(ExternalHandles.SEMAPHORE_HANDLE_TYPE);
             VkSemaphoreCreateInfo sci = VkSemaphoreCreateInfo.calloc(stack).sType$Default().pNext(export);
             LongBuffer pSem = stack.mallocLong(1);
             VkContext.check(vkCreateSemaphore(ctx.device(), sci, null, pSem), "vkCreateSemaphore");
             vk = pSem.get(0);
 
-            VkSemaphoreGetWin32HandleInfoKHR gi = VkSemaphoreGetWin32HandleInfoKHR.calloc(stack)
-                .sType$Default()
-                .semaphore(vk)
-                .handleType(VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT);
-            PointerBuffer pHandle = stack.mallocPointer(1);
-            VkContext.check(KHRExternalSemaphoreWin32.vkGetSemaphoreWin32HandleKHR(ctx.device(), gi, pHandle),
-                "vkGetSemaphoreWin32HandleKHR");
-            long handle = pHandle.get(0);
+            long handle = ExternalHandles.exportSemaphore(ctx.device(), vk);
+            boolean imported = false;
+            int glSem = 0;
             try {
-                gl = EXTSemaphore.glGenSemaphoresEXT();
-                EXTSemaphoreWin32.glImportSemaphoreWin32HandleEXT(gl, EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
+                while (GL11.glGetError() != GL11.GL_NO_ERROR) {
+                    // Errors left by other GL code would be blamed on the import below.
+                }
+                glSem = EXTSemaphore.glGenSemaphoresEXT();
+                ExternalHandles.importSemaphore(glSem, handle);
+                imported = GL11.glGetError() == GL11.GL_NO_ERROR;
+                if (!imported) {
+                    EXTSemaphore.glDeleteSemaphoresEXT(glSem);
+                    vkDestroySemaphore(ctx.device(), vk, null);
+                    throw new IllegalStateException("GL import of a semaphore (" + ExternalHandles.HANDLE_KIND
+                        + ") failed");
+                }
             } finally {
-                Win32.closeHandle(handle);
+                ExternalHandles.release(handle, imported);
             }
+            gl = glSem;
         }
     }
 

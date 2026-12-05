@@ -12,9 +12,7 @@ import dev.kim2091.photondlssrr.ngx.Ngx;
 
 import java.nio.LongBuffer;
 
-import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.EXTMemoryObject;
-import org.lwjgl.opengl.EXTMemoryObjectWin32;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
 
@@ -71,7 +69,7 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
 
             VkExternalMemoryImageCreateInfo ext = VkExternalMemoryImageCreateInfo.calloc(stack)
                 .sType$Default()
-                .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT);
+                .handleTypes(ExternalHandles.MEMORY_HANDLE_TYPE);
             VkImageCreateInfo ici = VkImageCreateInfo.calloc(stack)
                 .sType$Default()
                 .pNext(ext)
@@ -94,7 +92,7 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
 
             VkExportMemoryAllocateInfo export = VkExportMemoryAllocateInfo.calloc(stack)
                 .sType$Default()
-                .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT);
+                .handleTypes(ExternalHandles.MEMORY_HANDLE_TYPE);
             VkMemoryDedicatedAllocateInfo dedicated = VkMemoryDedicatedAllocateInfo.calloc(stack)
                 .sType$Default()
                 .pNext(export.address())
@@ -119,14 +117,8 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
             VkContext.check(vkCreateImageView(device, vci, null, pView), "vkCreateImageView(" + name + ")");
             vw = pView.get(0);
 
-            VkMemoryGetWin32HandleInfoKHR gi = VkMemoryGetWin32HandleInfoKHR.calloc(stack)
-                .sType$Default()
-                .memory(mem)
-                .handleType(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT);
-            PointerBuffer pHandle = stack.mallocPointer(1);
-            VkContext.check(KHRExternalMemoryWin32.vkGetMemoryWin32HandleKHR(device, gi, pHandle),
-                "vkGetMemoryWin32HandleKHR(" + name + ")");
-            long handle = pHandle.get(0);
+            long handle = ExternalHandles.exportMemory(device, mem, name);
+            boolean imported = false;
 
             int glMem;
             int tex;
@@ -140,8 +132,13 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
                 }
                 glMem = EXTMemoryObject.glCreateMemoryObjectsEXT();
                 EXTMemoryObject.glMemoryObjectParameteriEXT(glMem, EXTMemoryObject.GL_DEDICATED_MEMORY_OBJECT_EXT, GL_TRUE);
-                EXTMemoryObjectWin32.glImportMemoryWin32HandleEXT(glMem, req.size(),
-                    EXTMemoryObjectWin32.GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
+                ExternalHandles.importMemory(glMem, req.size(), handle);
+                imported = GlInterop.drainErrors() == GL_NO_ERROR;
+                if (!imported) {
+                    EXTMemoryObject.glDeleteMemoryObjectsEXT(glMem);
+                    throw new IllegalStateException("GL import of " + name + " (" + ExternalHandles.HANDLE_KIND
+                        + ") failed");
+                }
 
                 tex = glGenTextures();
                 glBindTexture(GL_TEXTURE_2D, tex);
@@ -165,7 +162,7 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
                         + ", framebuffer status 0x" + Integer.toHexString(status));
                 }
             } finally {
-                Win32.closeHandle(handle);
+                ExternalHandles.release(handle, imported);
             }
             this.image = img;
             this.memory = mem;
@@ -185,7 +182,7 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
     private void checkExportable(MemoryStack stack, Format format) {
         VkPhysicalDeviceExternalImageFormatInfo extInfo = VkPhysicalDeviceExternalImageFormatInfo.calloc(stack)
             .sType$Default()
-            .handleType(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT);
+            .handleType(ExternalHandles.MEMORY_HANDLE_TYPE);
         VkPhysicalDeviceImageFormatInfo2 info = VkPhysicalDeviceImageFormatInfo2.calloc(stack)
             .sType$Default()
             .pNext(extInfo)
@@ -202,7 +199,7 @@ public final class SharedImage implements AutoCloseable, Ngx.Image {
         }
         int features = extProps.externalMemoryProperties().externalMemoryFeatures();
         if ((features & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) == 0) {
-            throw new IllegalStateException(format + " memory is not exportable as an opaque Win32 handle");
+            throw new IllegalStateException(format + " memory is not exportable as an " + ExternalHandles.HANDLE_KIND);
         }
     }
 

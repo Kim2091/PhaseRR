@@ -59,7 +59,7 @@ public final class VulkanHarness {
 
     public static void main(String[] args) throws IOException {
         if (args.length < 3) {
-            System.err.println("usage: VulkanHarness <dir with nvngx_dlssd.dll> <dir with rr_shim.dll> <log dir> [validation]");
+            System.err.println("usage: VulkanHarness <dir with the NVIDIA RR library> <dir with the shim> <log dir> [validation]");
             System.exit(2);
         }
         Path dllDir = Path.of(args[0]);
@@ -108,7 +108,8 @@ public final class VulkanHarness {
 
         Harness(boolean validation) {
             List<String> missing = new ArrayList<>();
-            Set<String> wanted = new LinkedHashSet<>(List.of("VK_KHR_surface", "VK_KHR_win32_surface"));
+            Set<String> wanted = new LinkedHashSet<>(List.of("VK_KHR_surface",
+                dev.kim2091.photondlssrr.core.Platform.WINDOWS ? "VK_KHR_win32_surface" : "VK_KHR_xlib_surface"));
             wanted.addAll(VkNgxBoot.instanceExtensions(instanceExtensionNames()));
             vk = VkContext.createInstance(new ArrayList<>(wanted), validation, missing);
             VkContext.PhysicalDeviceInfo nvidia = null;

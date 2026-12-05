@@ -64,6 +64,16 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
   GL pixel format, the shim creates a disabled child window over the client area (mouse and keyboard go to
   the game window: the child is `WS_DISABLED` and answers `WM_NCHITTEST` with `HTTRANSPARENT`). The
   "Swapchain window" debug option forces either.
+- Linux (`native/src/fg_window_linux.cpp`; Win32 is in `fg_window_win32.cpp`): on X11 the same choice
+  between the game window and a child X11 window, made over the shim's own xcb connection; the child has
+  no event mask, so input propagates to the game window. On Wayland the swapchain always goes on a
+  desynchronised subsurface of SDL's `wl_surface`, with an empty input region and a `wp_viewporter`
+  destination of the window's logical size. A swapchain on the game surface itself is never tried: the
+  driver's WSI creates a second `wp_linux_drm_syncobj_surface_v1` for a surface EGL already set one up
+  for, a protocol error that kills the game's Wayland connection. libxcb and libwayland-client are loaded
+  with `dlopen`. `fg_start_info` (ABI 2) carries the window system, the `wl_display` and the logical size.
+- On Linux the present thread has a 64 MiB stack, and `fg_query`, the extension queries and `fg_stop` run
+  on the shim's NGX thread, because NVIDIA's Linux NGX keeps about 1 MiB on the stack.
 - Vsync follows Minecraft's option: FIFO with vsync on, IMMEDIATE (else MAILBOX, else FIFO) with it off.
 - Resizing: `GlSurface.configure` gives the new size; the shim resizes the child window, recreates the
   swapchain, and the mod recreates its images and the DLSS-G feature at the new size. Minimised windows

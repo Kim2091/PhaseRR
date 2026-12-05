@@ -86,7 +86,9 @@ final class FrameGenTest {
                 MemoryUtil.memFree(motionDepth);
             }
 
-            fg.configure(new FgSettings(mode, 0, true, false, false, false, true));
+            // -Dphotondlssrr.harness.fgWindow=0/1/2: auto, child window (Wayland: subsurface), game window.
+            fg.configure(new FgSettings(mode, Integer.getInteger("photondlssrr.harness.fgWindow", 0), true, false, false,
+                false, true));
             fg.onConfigure(window, outW, outH, false);
             int presentedByMod = 0;
             int glError = GL_NO_ERROR;

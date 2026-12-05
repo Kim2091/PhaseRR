@@ -27,7 +27,7 @@ public final class Harness {
 
     public static void main(String[] args) {
         if (args.length < 3) {
-            System.err.println("usage: Harness <dir with nvngx_dlssd.dll> <dir with rr_shim.dll> <log dir> [validation]");
+            System.err.println("usage: Harness <dir with the NVIDIA RR library> <dir with the shim> <log dir> [validation]");
             System.exit(2);
         }
         Path dllDir = Path.of(args[0]);
@@ -42,7 +42,10 @@ public final class Harness {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-        long window = SDL_CreateWindow("PhaseRR harness", 640, 360, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        // -Dphotondlssrr.harness.showWindow=true maps the window, which presenting needs on Linux; run the
+        // harness inside a headless gamescope to keep it off the desktop.
+        boolean show = Boolean.getBoolean("photondlssrr.harness.showWindow");
+        long window = SDL_CreateWindow("PhaseRR harness", 640, 360, SDL_WINDOW_OPENGL | (show ? 0 : SDL_WINDOW_HIDDEN));
         if (window == 0) {
             throw new IllegalStateException("SDL_CreateWindow failed");
         }

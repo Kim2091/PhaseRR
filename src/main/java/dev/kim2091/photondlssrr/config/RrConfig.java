@@ -3,6 +3,7 @@ package dev.kim2091.photondlssrr.config;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
+import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrMode;
 import dev.kim2091.photondlssrr.core.RrSettings;
@@ -34,8 +35,9 @@ public final class RrConfig {
 
     public boolean enabled = true;
     /**
-     * Folder holding nvngx_dlssd.dll; empty means config/phaserr. rr_shim.dll is taken from the same
-     * folder when it is there, else from config/phaserr.
+     * Folder holding nvngx_dlssd.dll (libnvidia-ngx-dlssd.so.* on Linux); empty means config/phaserr. The
+     * shim is taken from the same folder when it is there, else from config/phaserr. A Windows path is
+     * ignored on Linux.
      */
     public String dllDir = "";
     public boolean vulkanValidation = false;
@@ -96,7 +98,15 @@ public final class RrConfig {
     }
 
     public Path resolvedDllDir() {
-        return dllDir == null || dllDir.isBlank() ? defaultDllDir() : Path.of(dllDir.trim());
+        if (dllDir == null || dllDir.isBlank()) {
+            return defaultDllDir();
+        }
+        String dir = dllDir.trim();
+        if (!Platform.WINDOWS && Platform.looksLikeWindowsPath(dir)) {
+            // A config copied from a Windows install; the path means nothing here.
+            return defaultDllDir();
+        }
+        return Path.of(dir);
     }
 
     public static void load() {
@@ -111,6 +121,11 @@ public final class RrConfig {
                         loaded.frameGeneration = new FrameGeneration();
                     }
                     current = loaded;
+                    if (!Platform.WINDOWS && current.dllDir != null
+                        && Platform.looksLikeWindowsPath(current.dllDir.trim())) {
+                        RrLog.warn("DLL folder setting " + current.dllDir + " is a Windows path; using "
+                            + defaultDllDir() + " instead. Clear the setting or point it at a folder here.");
+                    }
                 }
                 if (migration.dirCopied()) {
                     String moved = ConfigMigration.migratedDllDir(current.dllDir,

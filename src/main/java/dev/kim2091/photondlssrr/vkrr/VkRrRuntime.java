@@ -208,7 +208,7 @@ public final class VkRrRuntime {
         if (problem != null) {
             return fail(problem);
         }
-        if (!Files.isRegularFile(s.dllDir().resolve(Ngx.RR_DLL_NAME))) {
+        if (Ngx.findRrLibrary(s.dllDir()) == null) {
             // Not sticky: the DLL may be copied in while the game runs.
             RrStatus.setIfChanged("NGX", Ngx.RR_DLL_NAME + " is missing from " + s.dllDir().toAbsolutePath());
             return false;

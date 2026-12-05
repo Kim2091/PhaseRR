@@ -18,3 +18,8 @@ external/
 .idea/
 .vscode/
 *.iml
+
+# Linux native build output
+native/build-linux/
+*.so
+*.so.*

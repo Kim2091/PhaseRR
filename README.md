@@ -3,7 +3,8 @@
 A Fabric mod for Minecraft 26.3 that runs NVIDIA DLSS Ray Reconstruction for Phase Shaders next to
 Iris. Iris 1.12 is the main target; Iris 1.11.7 keeps working. On the OpenGL backend (Iris 1.12 or 1.11.7) it creates its own
 Vulkan device on the same GPU as the GL context, shares images and semaphores with GL
-(`GL_EXT_memory_object_win32`, `GL_EXT_semaphore_win32`), and calls NGX through a small native shim. On
+(`GL_EXT_memory_object_win32` and `GL_EXT_semaphore_win32` on Windows, `GL_EXT_memory_object_fd` and
+`GL_EXT_semaphore_fd` on Linux), and calls NGX through a small native shim. On
 the Vulkan backend (Iris 1.12 only) NGX runs in Minecraft's own Vulkan device and command buffer (see
 "Vulkan backend" below). One jar loads on both Iris builds, and with Iris 1.12 it picks the path from the
 backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing" below.
@@ -27,14 +28,23 @@ fallback (bilinear upscale of the render image, red square in the top right corn
 also gets the pack's specular hit distance and the camera matrices, so it moves reflections with their
 own motion.
 
+Windows and Linux are supported, with the same features on both. On Linux, frame generation presents
+on X11 and on Wayland (see "Frame generation" below).
+
 ## What you need
 
 - JDK 25 (Prism's `java-runtime-epsilon` is used through `gradle.properties`).
-- Visual Studio 2022 with MSVC and the Windows SDK, the Vulkan SDK headers (`C:\VulkanSDK\1.4.357.0`).
+- Windows: Visual Studio 2022 with MSVC and the Windows SDK, the Vulkan SDK headers
+  (`C:\VulkanSDK\1.4.357.0`).
+- Linux: CMake, GCC or Clang with C++17, and the Vulkan, libxcb and libwayland-client headers
+  (`vulkan-headers libxcb wayland` on Arch, `libvulkan-dev libxcb1-dev libwayland-dev` on Debian/Ubuntu).
+  The shim loads libxcb and libwayland-client at run time, so neither is a link dependency.
 - An NGX / DLSS SDK on disk, for example a checkout of https://github.com/NVIDIA/DLSS. It is never copied
   into this repo.
-- `nvngx_dlssd.dll`, which you supply yourself (the SDK's `lib/Windows_x86_64/dev` or `rel` folder), and
-  `nvngx_dlssg.dll` from the same folder for frame generation.
+- NVIDIA's RR library, which you supply yourself: `nvngx_dlssd.dll` on Windows (the SDK's
+  `lib/Windows_x86_64/dev` or `rel` folder), `libnvidia-ngx-dlssd.so.<version>` on Linux (the SDK's
+  `lib/Linux_x86_64/dev` or `rel` folder). For frame generation, `nvngx_dlssg.dll`
+  (`libnvidia-ngx-dlssg.so.<version>` on Linux) from the same folder.
 
 ## Build
 
@@ -45,6 +55,19 @@ own motion.
 # Mod jar -> build\libs\phaserr-<version>.jar
 .\gradlew build
 ```
+
+On Linux:
+
+```sh
+# Native shim -> native/build-linux/Release/librr_shim.so (links libnvsdk_ngx.a from the SDK)
+NGX_SDK_DIR=/path/to/DLSS ./native/build.sh
+
+./gradlew build
+```
+
+The Linux shim links libstdc++ statically and exports only the `rr_` and `fg_` functions, so it depends
+on nothing but glibc. It runs every NGX call on its own thread with a 64 MiB stack: NVIDIA's Linux NGX
+runtime keeps about 1 MiB on the stack in some calls, more than the JVM gives Minecraft's render thread.
 
 `gradle.properties` names the folder with the Mod Menu, Cloth Config and Iris 1.11.7 jars to compile
 against (`local_mods_dir`), and optionally the folder with the Iris 1.12 jar (`iris_vulkan_dir`, defaults
@@ -61,6 +84,12 @@ jar. With one of the two Iris jars disabled in the mods folder, point both at co
    the mod does not ship it. Either copy it into that folder too, or set "DLL folder" in the config screen to the
    folder that holds it (for example the SDK's `lib\Windows_x86_64\dev`), so nothing needs copying.
    For frame generation, `nvngx_dlssg.dll` goes into the same folder.
+
+On Linux the steps are the same with `librr_shim.so` (from `native/build-linux/Release/`) in place of
+`rr_shim.dll`, and `libnvidia-ngx-dlssd.so.<version>` (and `libnvidia-ngx-dlssg.so.<version>` for frame
+generation) from the SDK's `lib/Linux_x86_64/rel` (or `dev`) folder in place of the DLLs; keep their
+versioned file names. A "DLL folder" setting that holds a
+Windows path (a config copied from a Windows install) is ignored on Linux, and the default folder is used.
 
 Without the shim or the DLL the mod logs why and stays off; the game is unaffected.
 
@@ -81,8 +110,11 @@ one when every file was copied. Each copy runs only while its new file or folder
   SDK's `nvsdk_ngx_d.lib` and is distributed only under `licenses/rr_shim-binary-terms.txt`, which keeps
   NVIDIA's protections: no reverse engineering, no modifying or redistributing it or its NVIDIA
   components, no bypassing NVIDIA's limitations, NVIDIA keeps all rights.
-- The mod jar contains no NVIDIA material. `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are never shipped;
-  users get them from NVIDIA.
+- The Linux `librr_shim.so` likewise contains NVIDIA object code, from the SDK's `libnvsdk_ngx.a`.
+  `licenses/rr_shim-binary-terms.txt` names only `rr_shim.dll` so far; it has to cover `librr_shim.so`
+  before a Linux binary is published.
+- The mod jar contains no NVIDIA material. `nvngx_dlssd.dll`, `nvngx_dlssg.dll` and the Linux
+  `libnvidia-ngx-*.so` libraries are never shipped; users get them from NVIDIA.
 - DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK. NVIDIA, NVIDIA RTX, GeForce RTX
   and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other
   countries. This mod is not sponsored or endorsed by NVIDIA.
@@ -167,6 +199,16 @@ watermark). While it is on, the mod presents through its own Vulkan swapchain an
 between the pack's real frames; menus pass through. "Present only" uses the same path without generated
 frames, to compare pacing and input feel with Off. Status shows "Frame generation" and "Frame generation
 support". See `docs/FRAME-GENERATION.md`.
+
+On Linux the swapchain goes where SDL's window lives:
+
+- X11: on the game window, or on a child X11 window over it (window mode Automatic, Game window or Child
+  window, as on Windows). The shim opens its own xcb connection.
+- Wayland: always on a subsurface of the game's `wl_surface` (desynchronised, empty input region, sized
+  with `wp_viewporter` so HiDPI and fractional scales match). The game's own surface belongs to its EGL
+  context; a second Vulkan swapchain on it is a protocol error that drops the game's Wayland connection, so
+  "Game window" is refused on Wayland and Automatic goes straight to the subsurface. The compositor needs
+  `wl_subcompositor` (KDE, GNOME and wlroots compositors have it; gamescope does not).
 
 ## What the pack must provide
 

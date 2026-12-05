@@ -1,25 +1,37 @@
 #include "rr_shim.h"
 
+#if defined(_WIN32)
 #include <windows.h>
 
 #include <d3d11.h>
 #include <d3d12.h>
+#endif
 #include <vulkan/vulkan.h>
 
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <sstream>
+#include <type_traits>
 #include <string>
 #include <vector>
 
 #include "nvsdk_ngx_vk.h"
 #include "nvsdk_ngx_helpers_vk.h"
+#include "nvsdk_ngx_helpers_dlssd.h"
 #include "nvsdk_ngx_helpers_dlssd_vk.h"
+#if defined(_WIN32)
 #include "nvsdk_ngx_helpers_dlssd_d3d.h"
+#endif
 
 #include "ngx_shared.h"
+
+#if !defined(_WIN32)
+#include <condition_variable>
+#include <pthread.h>
+#endif
 
 static_assert(sizeof(rr_image) == 32, "rr_image must stay 32 bytes");
 static_assert(sizeof(rr_inputs) == 448, "rr_inputs must stay 448 bytes");
@@ -46,12 +58,99 @@ namespace {
     const wchar_t* g_pathList[1] = { nullptr };
     NVSDK_NGX_FeatureCommonInfo g_featureInfo = {};
 
+
+#if !defined(_WIN32)
+    // NVIDIA's Linux NGX runtime keeps buffers of about 1 MiB on the stack (seen in
+    // NVSDK_NGX_VULKAN_GetFeatureRequirements). The JVM gives Java threads, Minecraft's render thread
+    // included, 1 MiB stacks by default, so those calls overflow the stack and kill the game. Every NGX
+    // call therefore runs on one native thread with a large stack while the caller waits for it.
+    class NgxThread {
+    public:
+        static NgxThread& get() {
+            static NgxThread* thread = new NgxThread(); // never destroyed: the thread outlives static teardown
+            return *thread;
+        }
+
+        void run(const std::function<void()>& job) {
+            if (!started_ || pthread_equal(pthread_self(), thread_)) {
+                job();
+                return;
+            }
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [&] { return job_ == nullptr; });
+            job_ = &job;
+            done_ = false;
+            cv_.notify_all();
+            cv_.wait(lock, [&] { return done_; });
+            job_ = nullptr;
+            cv_.notify_all();
+        }
+
+    private:
+        static constexpr size_t kStackBytes = 64u << 20;
+
+        NgxThread() {
+            pthread_attr_t attr;
+            pthread_attr_init(&attr);
+            pthread_attr_setstacksize(&attr, kStackBytes);
+            started_ = pthread_create(&thread_, &attr, &NgxThread::entry, this) == 0;
+            pthread_attr_destroy(&attr);
+            if (started_) {
+                pthread_setname_np(thread_, "phaserr-ngx");
+                pthread_detach(thread_);
+            }
+        }
+
+        static void* entry(void* self) {
+            static_cast<NgxThread*>(self)->loop();
+            return nullptr;
+        }
+
+        void loop() {
+            std::unique_lock<std::mutex> lock(mutex_);
+            for (;;) {
+                cv_.wait(lock, [&] { return job_ != nullptr && !done_; });
+                const std::function<void()>* job = job_;
+                lock.unlock();
+                (*job)();
+                lock.lock();
+                done_ = true;
+                cv_.notify_all();
+            }
+        }
+
+        pthread_t thread_{};
+        bool started_ = false;
+        std::mutex mutex_;
+        std::condition_variable cv_;
+        const std::function<void()>* job_ = nullptr;
+        bool done_ = false;
+    };
+#endif
+
+    // Runs f where NGX can be called: inline on Windows, on the large-stack NGX thread elsewhere.
+    template <class F>
+    auto onNgxThread(F f) -> decltype(f()) {
+#if defined(_WIN32)
+        return f();
+#else
+        if constexpr (std::is_void_v<decltype(f())>) {
+            NgxThread::get().run([&] { f(); });
+        } else {
+            decltype(f()) result{};
+            NgxThread::get().run([&] { result = f(); });
+            return result;
+        }
+#endif
+    }
+
     void setError(const std::string& text) { g_lastError = text; }
 
     std::string narrow(const wchar_t* wide) {
         if (wide == nullptr) {
             return std::string();
         }
+#if defined(_WIN32)
         const int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
         if (needed <= 1) {
             return std::string();
@@ -59,6 +158,29 @@ namespace {
         std::string out(static_cast<size_t>(needed - 1), '\0');
         WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), needed, nullptr, nullptr);
         return out;
+#else
+        // wchar_t is UTF-32 here.
+        std::string out;
+        for (; *wide != L'\0'; ++wide) {
+            const uint32_t c = static_cast<uint32_t>(*wide);
+            if (c < 0x80) {
+                out += static_cast<char>(c);
+            } else if (c < 0x800) {
+                out += static_cast<char>(0xC0 | (c >> 6));
+                out += static_cast<char>(0x80 | (c & 0x3F));
+            } else if (c < 0x10000) {
+                out += static_cast<char>(0xE0 | (c >> 12));
+                out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (c & 0x3F));
+            } else {
+                out += static_cast<char>(0xF0 | (c >> 18));
+                out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+                out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+                out += static_cast<char>(0x80 | (c & 0x3F));
+            }
+        }
+        return out;
+#endif
     }
 
     std::string resultText(NVSDK_NGX_Result result) {
@@ -166,9 +288,19 @@ const char* rr_ngx_engine_version() { return kEngineVersion; }
 const NVSDK_NGX_FeatureCommonInfo* rr_ngx_feature_info() { return &g_featureInfo; }
 VkDevice rr_ngx_device() { return g_initialized ? g_device : VK_NULL_HANDLE; }
 
+void rr_ngx_call(const std::function<void()>& job) {
+#if defined(_WIN32)
+    job();
+#else
+    NgxThread::get().run(job);
+#endif
+}
+
+std::string rr_ngx_narrow(const wchar_t* wide) { return narrow(wide); }
+
 RR_API int rr_abi_version(void) { return RR_SHIM_ABI_VERSION; }
 
-RR_API int rr_instance_extensions(char* out, int capacity) {
+static int rr_instance_extensions_impl(char* out, int capacity) {
     fillFeatureInfo(g_dllDir.c_str(), 0);
     NVSDK_NGX_FeatureDiscoveryInfo info = discoveryInfo();
     uint32_t count = 0;
@@ -181,7 +313,7 @@ RR_API int rr_instance_extensions(char* out, int capacity) {
     return writeExtensionList(count, props, out, capacity);
 }
 
-RR_API int rr_device_extensions(uint64_t instance, uint64_t physicalDevice, char* out, int capacity) {
+static int rr_device_extensions_impl(uint64_t instance, uint64_t physicalDevice, char* out, int capacity) {
     NVSDK_NGX_FeatureDiscoveryInfo info = discoveryInfo();
     uint32_t count = 0;
     VkExtensionProperties* props = nullptr;
@@ -194,7 +326,7 @@ RR_API int rr_device_extensions(uint64_t instance, uint64_t physicalDevice, char
     return writeExtensionList(count, props, out, capacity);
 }
 
-RR_API int rr_feature_requirements(uint64_t instance, uint64_t physicalDevice, int* supportedBits,
+static int rr_feature_requirements_impl(uint64_t instance, uint64_t physicalDevice, int* supportedBits,
                                    int* minHwArch) {
     NVSDK_NGX_FeatureDiscoveryInfo info = discoveryInfo();
     NVSDK_NGX_FeatureRequirement requirement = {};
@@ -209,7 +341,7 @@ RR_API int rr_feature_requirements(uint64_t instance, uint64_t physicalDevice, i
     return 1;
 }
 
-RR_API int rr_init(uint64_t instance, uint64_t physicalDevice, uint64_t device, uint64_t gipa,
+static int rr_init_impl(uint64_t instance, uint64_t physicalDevice, uint64_t device, uint64_t gipa,
                    uint64_t gdpa, const wchar_t* dllDir, const wchar_t* logDir, int verboseLog) {
     if (g_initialized) {
         setError("rr_init called twice");
@@ -235,7 +367,7 @@ RR_API int rr_init(uint64_t instance, uint64_t physicalDevice, uint64_t device, 
     return 1;
 }
 
-RR_API int rr_query(int* available, int* needsUpdatedDriver, int* minDriverMajor, int* minDriverMinor,
+static int rr_query_impl(int* available, int* needsUpdatedDriver, int* minDriverMajor, int* minDriverMinor,
                     int* featureInitResult) {
     if (g_params == nullptr) {
         setError("NGX is not initialised");
@@ -271,7 +403,7 @@ RR_API int rr_query(int* available, int* needsUpdatedDriver, int* minDriverMajor
     return 1;
 }
 
-RR_API int rr_optimal_range(int mode, uint32_t outWidth, uint32_t outHeight, uint32_t* optimalWidth,
+static int rr_optimal_range_impl(int mode, uint32_t outWidth, uint32_t outHeight, uint32_t* optimalWidth,
                             uint32_t* optimalHeight, uint32_t* minWidth, uint32_t* minHeight,
                             uint32_t* maxWidth, uint32_t* maxHeight) {
     if (g_params == nullptr) {
@@ -300,7 +432,7 @@ RR_API int rr_optimal(int mode, uint32_t outWidth, uint32_t outHeight, uint32_t*
                             nullptr);
 }
 
-RR_API int rr_create(uint64_t commandBuffer, uint32_t renderWidth, uint32_t renderHeight, uint32_t outWidth,
+static int rr_create_impl(uint64_t commandBuffer, uint32_t renderWidth, uint32_t renderHeight, uint32_t outWidth,
                      uint32_t outHeight, int mode, int preset, int roughnessPacked, int depthHw) {
     if (g_params == nullptr) {
         setError("NGX is not initialised");
@@ -343,7 +475,7 @@ RR_API int rr_create(uint64_t commandBuffer, uint32_t renderWidth, uint32_t rend
     return 1;
 }
 
-RR_API int rr_evaluate(uint64_t commandBuffer, const rr_inputs* in) {
+static int rr_evaluate_impl(uint64_t commandBuffer, const rr_inputs* in) {
     if (g_feature == nullptr || g_params == nullptr) {
         setError("the RR feature is not created");
         return 0;
@@ -398,7 +530,7 @@ RR_API int rr_evaluate(uint64_t commandBuffer, const rr_inputs* in) {
     return 1;
 }
 
-RR_API uint64_t rr_vram_bytes(void) {
+static uint64_t rr_vram_bytes_impl(void) {
     if (g_params == nullptr) {
         return 0;
     }
@@ -409,7 +541,7 @@ RR_API uint64_t rr_vram_bytes(void) {
     return bytes;
 }
 
-RR_API void rr_release(void) {
+static void rr_release_impl(void) {
     std::lock_guard<std::mutex> lock(rr_ngx_mutex());
     if (g_feature != nullptr) {
         NVSDK_NGX_VULKAN_ReleaseFeature(g_feature);
@@ -417,7 +549,7 @@ RR_API void rr_release(void) {
     }
 }
 
-RR_API void rr_shutdown(void) {
+static void rr_shutdown_impl(void) {
     rr_release();
     std::lock_guard<std::mutex> lock(rr_ngx_mutex());
     if (g_params != nullptr) {
@@ -447,4 +579,66 @@ RR_API int rr_poll_log(char* out, int capacity) {
     out[n] = '\0';
     g_logLines.pop_front();
     return static_cast<int>(n);
+}
+
+// The exported entry points that reach NGX; see onNgxThread.
+
+RR_API int rr_instance_extensions(char* out, int capacity) {
+    return onNgxThread([&] { return rr_instance_extensions_impl(out, capacity); });
+}
+
+RR_API int rr_device_extensions(uint64_t instance, uint64_t physicalDevice, char* out, int capacity) {
+    return onNgxThread([&] { return rr_device_extensions_impl(instance, physicalDevice, out, capacity); });
+}
+
+RR_API int rr_feature_requirements(uint64_t instance, uint64_t physicalDevice, int* supportedBits,
+                                   int* minHwArch) {
+    return onNgxThread([&] { return rr_feature_requirements_impl(instance, physicalDevice, supportedBits, minHwArch); });
+}
+
+RR_API int rr_init(uint64_t instance, uint64_t physicalDevice, uint64_t device, uint64_t gipa,
+                   uint64_t gdpa, const wchar_t* dllDir, const wchar_t* logDir, int verboseLog) {
+    return onNgxThread([&] {
+        return rr_init_impl(instance, physicalDevice, device, gipa, gdpa, dllDir, logDir, verboseLog);
+    });
+}
+
+RR_API int rr_query(int* available, int* needsUpdatedDriver, int* minDriverMajor, int* minDriverMinor,
+                    int* featureInitResult) {
+    return onNgxThread([&] {
+        return rr_query_impl(available, needsUpdatedDriver, minDriverMajor, minDriverMinor, featureInitResult);
+    });
+}
+
+RR_API int rr_optimal_range(int mode, uint32_t outWidth, uint32_t outHeight, uint32_t* optimalWidth,
+                            uint32_t* optimalHeight, uint32_t* minWidth, uint32_t* minHeight,
+                            uint32_t* maxWidth, uint32_t* maxHeight) {
+    return onNgxThread([&] {
+        return rr_optimal_range_impl(mode, outWidth, outHeight, optimalWidth, optimalHeight, minWidth, minHeight,
+                                     maxWidth, maxHeight);
+    });
+}
+
+RR_API int rr_create(uint64_t commandBuffer, uint32_t renderWidth, uint32_t renderHeight, uint32_t outWidth,
+                     uint32_t outHeight, int mode, int preset, int roughnessPacked, int depthHw) {
+    return onNgxThread([&] {
+        return rr_create_impl(commandBuffer, renderWidth, renderHeight, outWidth, outHeight, mode, preset,
+                              roughnessPacked, depthHw);
+    });
+}
+
+RR_API int rr_evaluate(uint64_t commandBuffer, const rr_inputs* in) {
+    return onNgxThread([&] { return rr_evaluate_impl(commandBuffer, in); });
+}
+
+RR_API uint64_t rr_vram_bytes(void) {
+    return onNgxThread([&] { return rr_vram_bytes_impl(); });
+}
+
+RR_API void rr_release(void) {
+    onNgxThread([&] { rr_release_impl(); });
+}
+
+RR_API void rr_shutdown(void) {
+    onNgxThread([&] { rr_shutdown_impl(); });
 }

@@ -14,12 +14,18 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** FFM bindings to the frame generation half of rr_shim.dll (fg_shim.h). */
+/** FFM bindings to the frame generation half of the shim (fg_shim.h). */
 public final class FgNative {
-    public static final int ABI_VERSION = 1;
-    public static final String FG_DLL_NAME = "nvngx_dlssg.dll";
+    public static final int ABI_VERSION = 2;
+    public static final String FG_DLL_NAME = dev.kim2091.photondlssrr.core.Platform.WINDOWS ? "nvngx_dlssg.dll"
+        : "libnvidia-ngx-dlssg.so.*";
 
-    static final int START_INFO_SIZE = 80;
+    static final int START_INFO_SIZE = 104;
+
+    /** fg_window_system in fg_shim.h. */
+    public static final int WINDOW_SYSTEM_WIN32 = 0;
+    public static final int WINDOW_SYSTEM_X11 = 1;
+    public static final int WINDOW_SYSTEM_WAYLAND = 2;
     static final int FRAME_SIZE = 528;
     static final int IMAGE_SIZE = 32;
 
@@ -131,9 +137,14 @@ public final class FgNative {
         }
     }
 
-    public record StartInfo(long instance, long physicalDevice, long device, long gipa, long gdpa, long hwnd,
+    /**
+     * window is the HWND, X11 window id or wl_surface pointer, display the wl_display pointer on Wayland
+     * (else 0), windowSystem one of the WINDOW_SYSTEM_ constants.
+     */
+    public record StartInfo(long instance, long physicalDevice, long device, long gipa, long gdpa, long window,
                             int queueFamily, int queueIndex, int width, int height, boolean vsync, int windowMode,
-                            float timestampPeriodNs, int timestampValidBits) {
+                            float timestampPeriodNs, int timestampValidBits, long display, int windowSystem,
+                            int logicalWidth, int logicalHeight) {
     }
 
     public void start(StartInfo s) {
@@ -144,7 +155,7 @@ public final class FgNative {
             m.set(JAVA_LONG, 16, s.device());
             m.set(JAVA_LONG, 24, s.gipa());
             m.set(JAVA_LONG, 32, s.gdpa());
-            m.set(JAVA_LONG, 40, s.hwnd());
+            m.set(JAVA_LONG, 40, s.window());
             m.set(JAVA_INT, 48, s.queueFamily());
             m.set(JAVA_INT, 52, s.queueIndex());
             m.set(JAVA_INT, 56, s.width());
@@ -153,6 +164,10 @@ public final class FgNative {
             m.set(JAVA_INT, 68, s.windowMode());
             m.set(JAVA_FLOAT, 72, s.timestampPeriodNs());
             m.set(JAVA_INT, 76, s.timestampValidBits());
+            m.set(JAVA_LONG, 80, s.display());
+            m.set(JAVA_INT, 88, s.windowSystem());
+            m.set(JAVA_INT, 92, s.logicalWidth());
+            m.set(JAVA_INT, 96, s.logicalHeight());
             int ok = (int) start.invokeExact(m);
             if (ok == 0) {
                 throw new IllegalStateException(lastError());
