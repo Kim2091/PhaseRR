@@ -52,10 +52,17 @@ else()
 endif()
 
 if(WIN32)
-  add_library(rr_shim SHARED src/rr_shim.cpp src/fg_shim.cpp)
+  add_library(rr_shim SHARED src/rr_shim.cpp src/fg_shim.cpp src/fg_window_win32.cpp)
 else()
-  # Frame generation presents through a Win32 window; on Linux its C ABI is stubbed out.
-  add_library(rr_shim SHARED src/rr_shim.cpp src/fg_shim_stub.cpp)
+  # The X11 (xcb) and Wayland window code loads libxcb and libwayland-client at run time; only their
+  # headers are needed to build.
+  find_path(XCB_INCLUDE_DIR xcb/xcb.h)
+  find_path(WAYLAND_CLIENT_INCLUDE_DIR wayland-client-core.h)
+  if(NOT XCB_INCLUDE_DIR OR NOT WAYLAND_CLIENT_INCLUDE_DIR)
+    message(FATAL_ERROR "xcb/xcb.h and wayland-client-core.h are needed (libxcb and libwayland development headers)")
+  endif()
+  add_library(rr_shim SHARED src/rr_shim.cpp src/fg_shim.cpp src/fg_window_linux.cpp)
+  target_include_directories(rr_shim SYSTEM PRIVATE "${XCB_INCLUDE_DIR}" "${WAYLAND_CLIENT_INCLUDE_DIR}")
 endif()
 
 target_include_directories(rr_shim PRIVATE include)
@@ -76,7 +83,8 @@ else()
   # Only the rr_/fg_ functions are exported (exports.map); libstdc++ is linked statically so the .so
   # loads on any distribution the JVM runs on.
   set_target_properties(rr_shim PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-  target_compile_options(rr_shim PRIVATE -Wall -Wextra -fPIC)
+  # Vulkan structs are set up as {sType} and filled in after, as in the Windows build.
+  target_compile_options(rr_shim PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fPIC)
   target_link_options(rr_shim PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined
     "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
   set_property(TARGET rr_shim APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")

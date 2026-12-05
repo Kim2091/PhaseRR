@@ -288,6 +288,16 @@ const char* rr_ngx_engine_version() { return kEngineVersion; }
 const NVSDK_NGX_FeatureCommonInfo* rr_ngx_feature_info() { return &g_featureInfo; }
 VkDevice rr_ngx_device() { return g_initialized ? g_device : VK_NULL_HANDLE; }
 
+void rr_ngx_call(const std::function<void()>& job) {
+#if defined(_WIN32)
+    job();
+#else
+    NgxThread::get().run(job);
+#endif
+}
+
+std::string rr_ngx_narrow(const wchar_t* wide) { return narrow(wide); }
+
 RR_API int rr_abi_version(void) { return RR_SHIM_ABI_VERSION; }
 
 static int rr_instance_extensions_impl(char* out, int capacity) {

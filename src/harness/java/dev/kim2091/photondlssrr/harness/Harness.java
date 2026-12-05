@@ -4,7 +4,6 @@ import static org.lwjgl.opengl.GL20.glUniform1f;
 import static org.lwjgl.sdl.SDLInit.*;
 import static org.lwjgl.sdl.SDLVideo.*;
 
-import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgMode;
@@ -43,7 +42,10 @@ public final class Harness {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-        long window = SDL_CreateWindow("PhaseRR harness", 640, 360, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        // -Dphotondlssrr.harness.showWindow=true maps the window, which presenting needs on Linux; run the
+        // harness inside a headless gamescope to keep it off the desktop.
+        boolean show = Boolean.getBoolean("photondlssrr.harness.showWindow");
+        long window = SDL_CreateWindow("PhaseRR harness", 640, 360, SDL_WINDOW_OPENGL | (show ? 0 : SDL_WINDOW_HIDDEN));
         if (window == 0) {
             throw new IllegalStateException("SDL_CreateWindow failed");
         }
@@ -80,15 +82,10 @@ public final class Harness {
             outH, 0.5f, Math.min(frames, 60), true, true);
         int fgFrames = Integer.getInteger("photondlssrr.harness.fgFrames", 150);
         boolean fg = true;
-        // Frame generation presents through a Win32 window; the Linux shim only stubs it out.
-        if (Platform.WINDOWS) {
-            for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X4}) {
-                FrameGenTest.Result r = FrameGenTest.run(rt, window, mode, 1920, 1080, 0.5f, fgFrames);
-                System.out.println(r.summary());
-                fg &= r.pass();
-            }
-        } else {
-            System.out.println("Frame generation: skipped (Windows-only)");
+        for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X4}) {
+            FrameGenTest.Result r = FrameGenTest.run(rt, window, mode, 1920, 1080, 0.5f, fgFrames);
+            System.out.println(r.summary());
+            fg &= r.pass();
         }
         rt.teardown();
 
@@ -107,7 +104,7 @@ public final class Harness {
             + (iris112.pass() ? "PASS" : "FAIL") + ", matrices " + (matrices ? "PASS" : "FAIL") + ", pose delta "
             + (poseDelta ? "PASS" : "FAIL") + ", depth upscale " + (depth ? "PASS" : "FAIL") + ", map budget "
             + (mapBudget ? "PASS" : "FAIL") + ", config migration " + (migration ? "PASS" : "FAIL") + ", frame generation "
-            + (Platform.WINDOWS ? (fg ? "PASS" : "FAIL") : "SKIPPED") + " ====");
+            + (fg ? "PASS" : "FAIL") + " ====");
 
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);

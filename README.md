@@ -28,22 +28,23 @@ fallback (bilinear upscale of the render image, red square in the top right corn
 also gets the pack's specular hit distance and the camera matrices, so it moves reflections with their
 own motion.
 
-Windows and Linux are supported. On Linux, DLSS-RR runs on both backends; frame generation is
-Windows-only for now (the shim presents through its own Win32 window), and the Linux shim reports it as
-unavailable.
+Windows and Linux are supported, with the same features on both. On Linux, frame generation presents
+on X11 and on Wayland (see "Frame generation" below).
 
 ## What you need
 
 - JDK 25 (Prism's `java-runtime-epsilon` is used through `gradle.properties`).
 - Windows: Visual Studio 2022 with MSVC and the Windows SDK, the Vulkan SDK headers
   (`C:\VulkanSDK\1.4.357.0`).
-- Linux: CMake, GCC or Clang with C++17, and the Vulkan headers (`vulkan-headers` / `libvulkan-dev`).
+- Linux: CMake, GCC or Clang with C++17, and the Vulkan, libxcb and libwayland-client headers
+  (`vulkan-headers libxcb wayland` on Arch, `libvulkan-dev libxcb1-dev libwayland-dev` on Debian/Ubuntu).
+  The shim loads libxcb and libwayland-client at run time, so neither is a link dependency.
 - An NGX / DLSS SDK on disk, for example a checkout of https://github.com/NVIDIA/DLSS. It is never copied
   into this repo.
 - NVIDIA's RR library, which you supply yourself: `nvngx_dlssd.dll` on Windows (the SDK's
   `lib/Windows_x86_64/dev` or `rel` folder), `libnvidia-ngx-dlssd.so.<version>` on Linux (the SDK's
-  `lib/Linux_x86_64/dev` or `rel` folder). For frame generation on Windows, `nvngx_dlssg.dll` from the
-  same folder.
+  `lib/Linux_x86_64/dev` or `rel` folder). For frame generation, `nvngx_dlssg.dll`
+  (`libnvidia-ngx-dlssg.so.<version>` on Linux) from the same folder.
 
 ## Build
 
@@ -85,8 +86,9 @@ jar. With one of the two Iris jars disabled in the mods folder, point both at co
    For frame generation, `nvngx_dlssg.dll` goes into the same folder.
 
 On Linux the steps are the same with `librr_shim.so` (from `native/build-linux/Release/`) in place of
-`rr_shim.dll`, and `libnvidia-ngx-dlssd.so.<version>` from the SDK's `lib/Linux_x86_64/rel` (or `dev`)
-folder in place of `nvngx_dlssd.dll`; keep its versioned file name. A "DLL folder" setting that holds a
+`rr_shim.dll`, and `libnvidia-ngx-dlssd.so.<version>` (and `libnvidia-ngx-dlssg.so.<version>` for frame
+generation) from the SDK's `lib/Linux_x86_64/rel` (or `dev`) folder in place of the DLLs; keep their
+versioned file names. A "DLL folder" setting that holds a
 Windows path (a config copied from a Windows install) is ignored on Linux, and the default folder is used.
 
 Without the shim or the DLL the mod logs why and stays off; the game is unaffected.
@@ -197,6 +199,16 @@ watermark). While it is on, the mod presents through its own Vulkan swapchain an
 between the pack's real frames; menus pass through. "Present only" uses the same path without generated
 frames, to compare pacing and input feel with Off. Status shows "Frame generation" and "Frame generation
 support". See `docs/FRAME-GENERATION.md`.
+
+On Linux the swapchain goes where SDL's window lives:
+
+- X11: on the game window, or on a child X11 window over it (window mode Automatic, Game window or Child
+  window, as on Windows). The shim opens its own xcb connection.
+- Wayland: always on a subsurface of the game's `wl_surface` (desynchronised, empty input region, sized
+  with `wp_viewporter` so HiDPI and fractional scales match). The game's own surface belongs to its EGL
+  context; a second Vulkan swapchain on it is a protocol error that drops the game's Wayland connection, so
+  "Game window" is refused on Wayland and Automatic goes straight to the subsurface. The compositor needs
+  `wl_subcompositor` (KDE, GNOME and wlroots compositors have it; gamescope does not).
 
 ## What the pack must provide
 
