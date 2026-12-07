@@ -7,6 +7,7 @@ import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgRuntime;
 import dev.kim2091.photondlssrr.gl.GlInterop;
 import dev.kim2091.photondlssrr.ngx.Ngx;
+import dev.kim2091.photondlssrr.vk.ExternalHandles;
 import dev.kim2091.photondlssrr.vk.SharedImage;
 import dev.kim2091.photondlssrr.vk.SharedSemaphore;
 import dev.kim2091.photondlssrr.vk.VkContext;
@@ -132,8 +133,9 @@ public final class RrRuntime {
         glInfo = GlInterop.probe();
         RrStatus.set("GL", glInfo.renderer() + " | " + glInfo.version() + " | " + glInfo.vendor());
         RrStatus.set("GL interop extensions", String.format(Locale.ROOT,
-            "GL_EXT_memory_object=%s GL_EXT_memory_object_win32=%s GL_EXT_semaphore=%s GL_EXT_semaphore_win32=%s",
-            yes(glInfo.memoryObject()), yes(glInfo.memoryObjectWin32()), yes(glInfo.semaphore()), yes(glInfo.semaphoreWin32())));
+            "GL_EXT_memory_object=%s %s=%s GL_EXT_semaphore=%s %s=%s",
+            yes(glInfo.memoryObject()), ExternalHandles.GL_MEMORY_EXTENSION, yes(glInfo.memoryObjectImport()),
+            yes(glInfo.semaphore()), ExternalHandles.GL_SEMAPHORE_EXTENSION, yes(glInfo.semaphoreImport())));
         RrStatus.set("GL device UUID", glInfo.uuidHex() + " (" + glInfo.deviceUuidCount() + " device(s))");
 
         try {
@@ -165,8 +167,8 @@ public final class RrRuntime {
                 RrStatus.set("NGX instance extensions", "query failed: " + e.getMessage());
             }
         }
-        Path rrDll = dllDir.resolve(Ngx.RR_DLL_NAME);
-        RrStatus.set("RR DLL", Files.isRegularFile(rrDll) ? rrDll + " (present)" : "missing: " + rrDll);
+        Path rrDll = Ngx.findRrLibrary(dllDir);
+        RrStatus.set("RR DLL", rrDll != null ? rrDll + " (present)" : "missing: " + dllDir.resolve(Ngx.RR_DLL_NAME));
 
         List<String> missing = new ArrayList<>();
         try {
@@ -214,9 +216,9 @@ public final class RrRuntime {
         } else {
             List<String> why = new ArrayList<>();
             if (!glInfo.memoryObject()) why.add("GL_EXT_memory_object missing");
-            if (!glInfo.memoryObjectWin32()) why.add("GL_EXT_memory_object_win32 missing");
+            if (!glInfo.memoryObjectImport()) why.add(ExternalHandles.GL_MEMORY_EXTENSION + " missing");
             if (!glInfo.semaphore()) why.add("GL_EXT_semaphore missing");
-            if (!glInfo.semaphoreWin32()) why.add("GL_EXT_semaphore_win32 missing");
+            if (!glInfo.semaphoreImport()) why.add(ExternalHandles.GL_SEMAPHORE_EXTENSION + " missing");
             if (glInfo.deviceUuid() == null) why.add("no GL device UUID");
             if (match == null) why.add("no matching Vulkan GPU");
             RrStatus.set("Probe", "FAIL: " + String.join("; ", why) + ". The mod stays off.");
@@ -316,7 +318,7 @@ public final class RrRuntime {
             RrStatus.set("NGX", "device lacks NGX extensions: " + String.join(", ", vk.missingNgxDeviceExtensions()));
             return false;
         }
-        if (!Files.isRegularFile(s.dllDir().resolve(Ngx.RR_DLL_NAME))) {
+        if (Ngx.findRrLibrary(s.dllDir()) == null) {
             RrStatus.set("NGX", Ngx.RR_DLL_NAME + " is missing from " + s.dllDir().toAbsolutePath());
             return false;
         }

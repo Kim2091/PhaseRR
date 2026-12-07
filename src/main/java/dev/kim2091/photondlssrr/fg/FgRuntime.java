@@ -5,6 +5,7 @@ import static org.lwjgl.opengl.GL11C.glFlush;
 import static org.lwjgl.vulkan.VK10.*;
 
 import dev.kim2091.photondlssrr.core.Backend;
+import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
@@ -17,6 +18,7 @@ import dev.kim2091.photondlssrr.vk.SharedImage;
 import dev.kim2091.photondlssrr.vk.SharedSemaphore;
 import dev.kim2091.photondlssrr.vk.VkContext;
 
+import java.nio.IntBuffer;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +26,7 @@ import java.util.Locale;
 
 import org.lwjgl.sdl.SDLProperties;
 import org.lwjgl.sdl.SDLVideo;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 
 /**
@@ -173,7 +176,9 @@ public final class FgRuntime {
         vsync = vsyncOn;
         if (started) {
             try {
-                fg.resize(width, height, vsyncOn);
+                // The logical size too: on Wayland a move to a monitor with another scale changes it.
+                NativeWindow win = nativeWindow(window);
+                fg.resize(width, height, win.logicalWidth(), win.logicalHeight(), vsyncOn);
             } catch (Throwable t) {
                 fail("resize failed", t);
             }
@@ -399,7 +404,7 @@ public final class FgRuntime {
             RrStatus.set(STATUS, "FAIL: " + failure);
             return false;
         }
-        if (!Files.isRegularFile(rr.settings().dllDir().resolve(FgNative.FG_DLL_NAME))) {
+        if (Ngx.findNvidiaLibrary(rr.settings().dllDir(), FgNative.FG_DLL_NAME) == null) {
             failure = FgNative.FG_DLL_NAME + " is missing from " + rr.settings().dllDir().toAbsolutePath();
             RrStatus.set(STATUS, "FAIL: " + failure);
             return false;
@@ -416,10 +421,9 @@ public final class FgRuntime {
                 return false;
             }
             multiFrameMax = Math.max(1, cap.multiFrameCountMax());
-            long hwnd = SDLProperties.SDL_GetPointerProperty(SDLVideo.SDL_GetWindowProperties(sdlWindow),
-                SDLVideo.SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L);
-            if (hwnd == 0) {
-                failure = "SDL gave no Win32 window handle";
+            NativeWindow win = nativeWindow(sdlWindow);
+            if (win.problem() != null) {
+                failure = win.problem();
                 RrStatus.set(STATUS, "FAIL: " + failure);
                 return false;
             }
@@ -432,9 +436,10 @@ public final class FgRuntime {
                 slots[i] = s;
             }
             n.start(new FgNative.StartInfo(ctx.instance().address(), ctx.physicalDevice().address(),
-                ctx.device().address(), ctx.vkGetInstanceProcAddr(), ctx.vkGetDeviceProcAddr(), hwnd,
+                ctx.device().address(), ctx.vkGetInstanceProcAddr(), ctx.vkGetDeviceProcAddr(), win.window(),
                 ctx.queueFamily(), 1, surfaceWidth, surfaceHeight, vsync, settings.windowMode(),
-                ctx.timestampPeriodNs(), ctx.timestampValidBits()));
+                ctx.timestampPeriodNs(), ctx.timestampValidBits(), win.display(), win.system(), win.logicalWidth(),
+                win.logicalHeight()));
             started = true;
             frameIndex = 0;
             slotOpen = false;
@@ -450,6 +455,46 @@ public final class FgRuntime {
             fail("start failed", t);
             return false;
         }
+    }
+
+    /** The window handles the shim presents into, or problem when SDL has none it can use. */
+    private record NativeWindow(int system, long window, long display, int logicalWidth, int logicalHeight,
+                                String problem) {
+    }
+
+    private static NativeWindow nativeWindow(long sdlWindow) {
+        int props = SDLVideo.SDL_GetWindowProperties(sdlWindow);
+        int lw = 0;
+        int lh = 0;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer w = stack.mallocInt(1);
+            IntBuffer h = stack.mallocInt(1);
+            if (SDLVideo.SDL_GetWindowSize(sdlWindow, w, h)) {
+                lw = w.get(0);
+                lh = h.get(0);
+            }
+        }
+        if (Platform.WINDOWS) {
+            long hwnd = SDLProperties.SDL_GetPointerProperty(props, SDLVideo.SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L);
+            return new NativeWindow(FgNative.WINDOW_SYSTEM_WIN32, hwnd, 0L, lw, lh,
+                hwnd == 0 ? "SDL gave no Win32 window handle" : null);
+        }
+        String driver = String.valueOf(SDLVideo.SDL_GetCurrentVideoDriver());
+        if (driver.equals("wayland")) {
+            long display = SDLProperties.SDL_GetPointerProperty(props,
+                SDLVideo.SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, 0L);
+            long surface = SDLProperties.SDL_GetPointerProperty(props,
+                SDLVideo.SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, 0L);
+            return new NativeWindow(FgNative.WINDOW_SYSTEM_WAYLAND, surface, display, lw, lh,
+                display == 0 || surface == 0 ? "SDL gave no Wayland display or surface" : null);
+        }
+        if (driver.equals("x11")) {
+            long xid = SDLProperties.SDL_GetNumberProperty(props, SDLVideo.SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0L);
+            return new NativeWindow(FgNative.WINDOW_SYSTEM_X11, xid, 0L, lw, lh,
+                xid == 0 ? "SDL gave no X11 window" : null);
+        }
+        return new NativeWindow(-1, 0L, 0L, lw, lh,
+            "frame generation needs SDL's x11 or wayland video driver, not " + driver);
     }
 
     private static String maxText(int max) {

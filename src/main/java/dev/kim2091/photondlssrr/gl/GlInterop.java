@@ -17,6 +17,8 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.HexFormat;
 
+import dev.kim2091.photondlssrr.vk.ExternalHandles;
+
 import org.lwjgl.opengl.EXTMemoryObject;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;
@@ -27,11 +29,12 @@ public final class GlInterop {
     private GlInterop() {
     }
 
+    /** memoryObjectImport and semaphoreImport are the platform's import extensions (win32 or fd). */
     public record Info(String vendor, String renderer, String version, boolean memoryObject,
-                       boolean memoryObjectWin32, boolean semaphore, boolean semaphoreWin32,
+                       boolean memoryObjectImport, boolean semaphore, boolean semaphoreImport,
                        byte[] deviceUuid, int deviceUuidCount) {
         public boolean interopReady() {
-            return memoryObject && memoryObjectWin32 && semaphore && semaphoreWin32 && deviceUuid != null;
+            return memoryObject && memoryObjectImport && semaphore && semaphoreImport && deviceUuid != null;
         }
 
         public String uuidHex() {
@@ -60,8 +63,8 @@ public final class GlInterop {
                 }
             }
         }
-        return new Info(vendor, renderer, version, caps.GL_EXT_memory_object, caps.GL_EXT_memory_object_win32,
-            caps.GL_EXT_semaphore, caps.GL_EXT_semaphore_win32, uuid, uuidCount);
+        return new Info(vendor, renderer, version, caps.GL_EXT_memory_object, ExternalHandles.glMemoryImport(caps),
+            caps.GL_EXT_semaphore, ExternalHandles.glSemaphoreImport(caps), uuid, uuidCount);
     }
 
     /** Returns and clears pending GL errors; 0 when there were none. */

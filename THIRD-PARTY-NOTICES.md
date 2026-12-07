@@ -1,8 +1,8 @@
 # Third-party components
 
 This repository holds only first-party source, plus the Gradle wrapper. Nothing NVIDIA-owned is
-checked in or copied into the mod jar. The only shipped file that holds NVIDIA material is the compiled
-`rr_shim.dll` (see below). Each component below is resolved from a path supplied at build time, taken
+checked in or copied into the mod jar. The only shipped files that hold NVIDIA material are the compiled
+shim, `rr_shim.dll` on Windows and `librr_shim.so` on Linux (see below). Each component below is resolved from a path supplied at build time, taken
 from the game's own classpath, or loaded from the user's machine at runtime.
 
 ## The project's own licence
@@ -37,9 +37,13 @@ git blob `80756566d773cdac55179c5ae16c4495df7f73b5`).
   installation copy that section 3b of `licenses/rr_shim-binary-terms.txt` allows. The files are copied
   unmodified and never sent anywhere, the old ones are never deleted, and nothing NVIDIA-owned is shipped.
 - The built `rr_shim.dll` contains object code from `nvsdk_ngx_d.lib` (statically linked, see
-  `native/CMakeLists.txt`). It is distributed as a separate file next to the jar, under
+  `native/CMakeLists.txt`). The Linux `librr_shim.so` likewise contains object code from the SDK's
+  `libnvsdk_ngx.a` (from `lib/Linux_x86_64` of the same SDK and licence) and is treated the same way
+  throughout this section. It also links libstdc++ and libgcc statically, which the GCC Runtime Library
+  Exception allows with no conditions on the binary's licence. It is distributed as a separate file next to the jar, under
   `licenses/rr_shim-binary-terms.txt` only, never under Apache-2.0. The mod jar does not contain it.
-- `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are never shipped; users get them from NVIDIA.
+- `nvngx_dlssd.dll` and `nvngx_dlssg.dll`, and the Linux `libnvidia-ngx-dlssd.so.*` and
+  `libnvidia-ngx-dlssg.so.*`, are never shipped; users get them from NVIDIA.
 - No NVIDIA check, signature verification or other technical limitation is bypassed. NGX loads and
   verifies the feature DLL itself.
 - On Minecraft's Vulkan backend (Iris 1.12) the same shim initialises NGX on Minecraft's own Vulkan

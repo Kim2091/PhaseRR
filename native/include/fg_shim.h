@@ -1,7 +1,7 @@
 #pragma once
 
 // C ABI over NGX Vulkan DLSS Frame Generation and the mod's own swapchain, called from Java through FFM.
-// It lives in rr_shim.dll next to the RR functions and uses the NGX instance rr_init created.
+// It lives in the shim (rr_shim.dll, librr_shim.so) next to the RR functions and uses the NGX instance rr_init created.
 // fg_start, fg_resize, fg_begin_slot, fg_submit, fg_flush and fg_stop are called from the render thread;
 // the present thread is internal. Functions that can fail return 1 on success and 0 on failure;
 // fg_last_error() then holds the reason.
@@ -10,13 +10,20 @@
 
 #include "rr_shim.h"
 
-#define FG_SHIM_ABI_VERSION 1
+#define FG_SHIM_ABI_VERSION 2
 
 // Which window the swapchain is created on.
 enum fg_window_mode {
-    FG_WINDOW_AUTO = 0,   // the game window, else a child window over it
+    FG_WINDOW_AUTO = 0,   // the game window, else a child window (Wayland: subsurface) over it
     FG_WINDOW_CHILD = 1,
     FG_WINDOW_GAME = 2,
+};
+
+// What fg_start_info.window and .display are.
+enum fg_window_system {
+    FG_WINDOW_SYSTEM_WIN32 = 0,    // window: HWND
+    FG_WINDOW_SYSTEM_X11 = 1,      // window: X11 window id (the shim opens its own xcb connection)
+    FG_WINDOW_SYSTEM_WAYLAND = 2,  // window: wl_surface*, display: wl_display*
 };
 
 typedef struct fg_start_info {
@@ -25,7 +32,7 @@ typedef struct fg_start_info {
     uint64_t device;              // VkDevice
     uint64_t gipa;                // PFN_vkGetInstanceProcAddr
     uint64_t gdpa;                // PFN_vkGetDeviceProcAddr
-    uint64_t hwnd;                // the game window
+    uint64_t window;              // the game window, see fg_window_system
     uint32_t queue_family;
     uint32_t queue_index;         // a queue the render thread never uses
     uint32_t width;               // swapchain size
@@ -34,6 +41,11 @@ typedef struct fg_start_info {
     int32_t window_mode;          // fg_window_mode
     float timestamp_period_ns;
     uint32_t timestamp_valid_bits;
+    uint64_t display;             // wl_display* on Wayland, else 0
+    int32_t window_system;        // fg_window_system
+    uint32_t logical_width;       // window size in logical units (differs from width with HiDPI scaling)
+    uint32_t logical_height;
+    uint32_t reserved;
 } fg_start_info;
 
 // One real frame. Images are in SHADER_READ_ONLY_OPTIMAL, owned by the external queue family (GL) until
@@ -82,8 +94,9 @@ RR_API int fg_query(int* available, int* multi_frame_count_max, int* needs_updat
 // Creates the swapchain and starts the present thread. Call on the thread that owns the window.
 RR_API int fg_start(const fg_start_info* info);
 
-// New swapchain size or vsync; the present thread recreates the swapchain before its next present.
-RR_API int fg_resize(uint32_t width, uint32_t height, int vsync);
+// New swapchain size (pixels), window size in window coordinates (as fg_start_info's logical size; 0 when
+// unknown) or vsync; the present thread recreates the swapchain before its next present.
+RR_API int fg_resize(uint32_t width, uint32_t height, uint32_t logical_width, uint32_t logical_height, int vsync);
 
 // Waits until the slot's images are free for GL (the present thread has generated from them). Returns 1
 // when GL must wait on the slot's vk_done semaphore first, 2 when it must not, 0 on failure or timeout.
@@ -95,7 +108,7 @@ RR_API int fg_submit(const fg_frame* frame);
 // Waits until every queued frame is presented and the queue is idle.
 RR_API int fg_flush(uint32_t timeout_ms);
 
-// Stops the thread and frees the swapchain, the child window and the DLSS-G feature.
+// Stops the thread and frees the swapchain, the child window (or subsurface) and the DLSS-G feature.
 RR_API void fg_stop(void);
 
 // Fills out[0..n): presented fps, real fps, generated fps, mean present interval ms, interval standard

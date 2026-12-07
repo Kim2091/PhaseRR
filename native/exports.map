@@ -1,0 +1,8 @@
+/* Linux: export only the shim's C ABI (rr_shim.h, fg_shim.h); keep the static NGX and libstdc++ code private. */
+{
+  global:
+    rr_*;
+    fg_*;
+  local:
+    *;
+};

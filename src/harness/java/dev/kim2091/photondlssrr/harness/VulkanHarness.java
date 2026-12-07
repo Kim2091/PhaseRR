@@ -59,7 +59,7 @@ public final class VulkanHarness {
 
     public static void main(String[] args) throws IOException {
         if (args.length < 3) {
-            System.err.println("usage: VulkanHarness <dir with nvngx_dlssd.dll> <dir with rr_shim.dll> <log dir> [validation]");
+            System.err.println("usage: VulkanHarness <dir with the NVIDIA RR library> <dir with the shim> <log dir> [validation]");
             System.exit(2);
         }
         Path dllDir = Path.of(args[0]);
@@ -108,8 +108,17 @@ public final class VulkanHarness {
 
         Harness(boolean validation) {
             List<String> missing = new ArrayList<>();
-            Set<String> wanted = new LinkedHashSet<>(List.of("VK_KHR_surface", "VK_KHR_win32_surface"));
-            wanted.addAll(VkNgxBoot.instanceExtensions(instanceExtensionNames()));
+            // Surface extensions as a game would enable them; only those the loader offers (a Wayland-only
+            // setup has no xlib), since nothing here presents.
+            Set<String> available = instanceExtensionNames();
+            Set<String> wanted = new LinkedHashSet<>();
+            for (String ext : List.of("VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_xlib_surface",
+                "VK_KHR_xcb_surface", "VK_KHR_wayland_surface")) {
+                if (available.contains(ext)) {
+                    wanted.add(ext);
+                }
+            }
+            wanted.addAll(VkNgxBoot.instanceExtensions(available));
             vk = VkContext.createInstance(new ArrayList<>(wanted), validation, missing);
             VkContext.PhysicalDeviceInfo nvidia = null;
             for (VkContext.PhysicalDeviceInfo pd : vk.physicalDevices()) {

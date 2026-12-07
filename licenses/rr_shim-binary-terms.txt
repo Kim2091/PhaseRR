@@ -1,14 +1,15 @@
-rr_shim.dll binary terms
+PhaseRR native shim binary terms (rr_shim.dll and librr_shim.so)
 
 Copyright 2026 Kim2091 (Sparkles). Portions Copyright (c) NVIDIA CORPORATION & AFFILIATES. All rights
 reserved.
 
-rr_shim.dll is the compiled native shim of the PhaseRR mod. Its C++ source (native/ in the
-source repository) is under the Apache License, Version 2.0. This binary is not under the Apache
-License: it contains object code of NVIDIA's DLSS / NGX SDK (nvsdk_ngx_d.lib), which NVIDIA licenses
-under the NVIDIA RTX SDKs licence. These terms are the only terms for the binary.
+rr_shim.dll (Windows) and librr_shim.so (Linux), each called "the binary" below, are the compiled
+native shim of the PhaseRR mod. Its C++ source (native/ in the source repository) is under the Apache
+License, Version 2.0. The binary is not under the Apache License: it contains object code of NVIDIA's
+DLSS / NGX SDK (nvsdk_ngx_d.lib on Windows, libnvsdk_ngx.a on Linux), which NVIDIA licenses under the
+NVIDIA RTX SDKs licence. These terms are the only terms for the binary.
 
-1. Use. You may install and use rr_shim.dll, unmodified, only together with the PhaseRR mod and
+1. Use. You may install and use the binary, unmodified, only together with the PhaseRR mod and
    only on systems with NVIDIA GPUs.
 
 2. Ownership. NVIDIA and its suppliers keep all rights, title and interest in the NVIDIA components of
@@ -32,9 +33,9 @@ under the NVIDIA RTX SDKs licence. These terms are the only terms for the binary
    f. use the binary in a cloud service, except on systems that consume NVIDIA vGPU software;
    g. indicate that the mod is sponsored or endorsed by NVIDIA.
 
-4. Getting the binary. Get rr_shim.dll only from the PhaseRR releases published by Kim2091.
-   nvngx_dlssd.dll and nvngx_dlssg.dll are not part of the release; get them from NVIDIA under NVIDIA's
-   terms.
+4. Getting the binary. Get the binary only from the PhaseRR releases published by Kim2091.
+   nvngx_dlssd.dll and nvngx_dlssg.dll, and on Linux libnvidia-ngx-dlssd.so and libnvidia-ngx-dlssg.so,
+   are not part of the release; get them from NVIDIA under NVIDIA's terms.
 
 5. Export. You must comply with all applicable U.S. and international export laws and regulations.
 

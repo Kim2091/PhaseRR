@@ -1,11 +1,15 @@
-#define VK_USE_PLATFORM_WIN32_KHR
-
 #include "fg_shim.h"
 
+#if defined(_WIN32)
 #include <windows.h>
 
 #include <d3d11.h>
 #include <d3d12.h>
+#else
+#include <pthread.h>
+#include <sched.h>
+#include <time.h>
+#endif
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -25,9 +29,10 @@
 #include "nvsdk_ngx_helpers_vk.h"
 #include "nvsdk_ngx_helpers_dlssg_vk.h"
 
+#include "fg_window.h"
 #include "ngx_shared.h"
 
-static_assert(sizeof(fg_start_info) == 80, "fg_start_info must stay 80 bytes");
+static_assert(sizeof(fg_start_info) == 104, "fg_start_info must stay 104 bytes");
 static_assert(sizeof(fg_frame) == 528, "fg_frame must stay 528 bytes");
 
 namespace {
@@ -38,7 +43,6 @@ namespace {
     constexpr int kStatsWindow = 240;
     constexpr double kDrainSpacing = 0.85;
     constexpr uint64_t kFenceTimeoutNs = 2000000000ull;
-    constexpr const wchar_t* kChildClass = L"photon_dlss_rr_fg_child";
 
     std::mutex g_errorMutex;
     std::string g_error;
@@ -48,23 +52,10 @@ namespace {
         g_error = text;
     }
 
-    std::string narrow(const wchar_t* wide) {
-        if (wide == nullptr) {
-            return std::string();
-        }
-        const int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-        if (needed <= 1) {
-            return std::string();
-        }
-        std::string out(static_cast<size_t>(needed - 1), '\0');
-        WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), needed, nullptr, nullptr);
-        return out;
-    }
-
     std::string ngxText(NVSDK_NGX_Result result) {
         std::ostringstream os;
         os << "0x" << std::hex << static_cast<unsigned>(result);
-        const std::string name = narrow(GetNGXResultAsString(result));
+        const std::string name = rr_ngx_narrow(GetNGXResultAsString(result));
         if (!name.empty()) {
             os << " (" << name << ")";
         }
@@ -86,6 +77,7 @@ namespace {
     }
 
     double nowSeconds() {
+#if defined(_WIN32)
         static const double period = [] {
             LARGE_INTEGER f;
             QueryPerformanceFrequency(&f);
@@ -94,6 +86,21 @@ namespace {
         LARGE_INTEGER c;
         QueryPerformanceCounter(&c);
         return static_cast<double>(c.QuadPart) * period;
+#else
+        timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1.0e-9;
+#endif
+    }
+
+    void cpuRelax() {
+#if defined(_WIN32)
+        YieldProcessor();
+#elif defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#else
+        sched_yield();
+#endif
     }
 
     NVSDK_NGX_FeatureDiscoveryInfo discoveryInfo() {
@@ -139,7 +146,6 @@ namespace {
         FG_VK_FN(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)
         FG_VK_FN(vkGetPhysicalDeviceSurfaceFormatsKHR)
         FG_VK_FN(vkGetPhysicalDeviceSurfacePresentModesKHR)
-        FG_VK_FN(vkCreateWin32SurfaceKHR)
         FG_VK_FN(vkDestroySurfaceKHR)
         FG_VK_FN(vkGetDeviceQueue)
         FG_VK_FN(vkCreateSwapchainKHR)
@@ -202,8 +208,7 @@ namespace {
         VkQueue queue = VK_NULL_HANDLE;
         VkPhysicalDeviceMemoryProperties memory = {};
 
-        HWND gameWindow = nullptr;
-        HWND childWindow = nullptr;
+        std::unique_ptr<FgWindow> window;
         VkSurfaceKHR surface = VK_NULL_HANDLE;
         VkSwapchainKHR swapchain = VK_NULL_HANDLE;
         VkFormat swapFormat = VK_FORMAT_UNDEFINED;
@@ -238,7 +243,13 @@ namespace {
         bool featureUir = false;
         unsigned long long backbufferFrameId = 0;
 
+#if defined(_WIN32)
         std::thread thread;
+#else
+        // NGX runs on this thread too; see startPresentThread.
+        pthread_t thread{};
+        bool threadStarted = false;
+#endif
         std::mutex mutex;
         std::condition_variable cv;
         std::deque<fg_frame> pending;
@@ -251,7 +262,9 @@ namespace {
         bool working = false;
         bool slotBusy[kSlots] = {};
         bool slotSignalled[kSlots] = {};
+#if defined(_WIN32)
         HANDLE timer = nullptr;
+#endif
         bool loaded = false;
 
         std::atomic<uint32_t> wantWidth{0};
@@ -276,40 +289,6 @@ namespace {
     };
 
     State* g = nullptr;
-
-    LRESULT CALLBACK childProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-        switch (msg) {
-            case WM_NCHITTEST: return HTTRANSPARENT;
-            case WM_ERASEBKGND: return 1;
-            case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-            default: return DefWindowProcW(hwnd, msg, wp, lp);
-        }
-    }
-
-    HWND createChildWindow(HWND parent) {
-        HINSTANCE instance = GetModuleHandleW(nullptr);
-        WNDCLASSEXW wc = {};
-        if (!GetClassInfoExW(instance, kChildClass, &wc)) {
-            wc = {};
-            wc.cbSize = sizeof(wc);
-            wc.lpfnWndProc = &childProc;
-            wc.hInstance = instance;
-            wc.lpszClassName = kChildClass;
-            wc.hCursor = nullptr;
-            if (!RegisterClassExW(&wc)) {
-                fail("RegisterClassExW failed: " + std::to_string(GetLastError()));
-            }
-        }
-        RECT rc = {};
-        GetClientRect(parent, &rc);
-        HWND child = CreateWindowExW(WS_EX_NOPARENTNOTIFY, kChildClass, L"",
-                                     WS_CHILD | WS_VISIBLE | WS_DISABLED | WS_CLIPSIBLINGS, 0, 0,
-                                     rc.right - rc.left, rc.bottom - rc.top, parent, nullptr, instance, nullptr);
-        if (child == nullptr) {
-            fail("CreateWindowExW (child window) failed: " + std::to_string(GetLastError()));
-        }
-        return child;
-    }
 
     uint32_t findMemoryType(uint32_t bits, VkMemoryPropertyFlags flags) {
         for (uint32_t i = 0; i < g->memory.memoryTypeCount; ++i) {
@@ -497,11 +476,11 @@ namespace {
         return true;
     }
 
-    void createSurface(HWND hwnd) {
-        VkWin32SurfaceCreateInfoKHR info = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
-        info.hinstance = GetModuleHandleW(nullptr);
-        info.hwnd = hwnd;
-        checkVk(g->vk.vkCreateWin32SurfaceKHR(g->instance, &info, nullptr, &g->surface), "vkCreateWin32SurfaceKHR");
+    // Puts the swapchain's surface on the game window, or on a child surface over it.
+    void createSurface(bool child) {
+        auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(g->info.gipa);
+        g->surface = child ? g->window->createChildSurface(g->instance, gipa)
+                           : g->window->createGameSurface(g->instance, gipa);
         VkBool32 supported = VK_FALSE;
         checkVk(g->vk.vkGetPhysicalDeviceSurfaceSupportKHR(g->physicalDevice, g->info.queue_family, g->surface,
                                                            &supported), "vkGetPhysicalDeviceSurfaceSupportKHR");
@@ -742,6 +721,7 @@ namespace {
             if (rem <= 0.0) {
                 return true;
             }
+#if defined(_WIN32)
             if (rem > 0.0012 && g->timer) {
                 const double slice = std::min(rem - 0.0008, 0.001);
                 LARGE_INTEGER due;
@@ -751,7 +731,15 @@ namespace {
                     continue;
                 }
             }
-            YieldProcessor();
+#else
+            if (rem > 0.0012) {
+                const double slice = std::min(rem - 0.0008, 0.001);
+                timespec ts = {0, static_cast<long>(slice * 1.0e9)};
+                clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, nullptr);
+                continue;
+            }
+#endif
+            cpuRelax();
         }
     }
 
@@ -1079,7 +1067,6 @@ namespace {
         FG_I(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);
         FG_I(vkGetPhysicalDeviceSurfaceFormatsKHR);
         FG_I(vkGetPhysicalDeviceSurfacePresentModesKHR);
-        FG_I(vkCreateWin32SurfaceKHR);
         FG_I(vkDestroySurfaceKHR);
         FG_D(vkGetDeviceQueue);
         FG_D(vkCreateSwapchainKHR);
@@ -1129,6 +1116,45 @@ namespace {
 #undef FG_D
     }
 
+#if !defined(_WIN32)
+    void* presentThreadEntry(void*) {
+        threadMain();
+        return nullptr;
+    }
+#endif
+
+    // The present thread calls NGX (feature creation, evaluation). On Linux it gets a 64 MiB stack: NGX
+    // keeps about 1 MiB on the stack, and a thread's default size depends on the process's limits.
+    void startPresentThread() {
+#if defined(_WIN32)
+        g->thread = std::thread(threadMain);
+#else
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 64u << 20);
+        const int r = pthread_create(&g->thread, &attr, &presentThreadEntry, nullptr);
+        pthread_attr_destroy(&attr);
+        if (r != 0) {
+            fail("could not start the present thread: error " + std::to_string(r));
+        }
+        pthread_setname_np(g->thread, "phaserr-fg");
+        g->threadStarted = true;
+#endif
+    }
+
+    void joinPresentThread() {
+#if defined(_WIN32)
+        if (g->thread.joinable()) {
+            g->thread.join();
+        }
+#else
+        if (g->threadStarted) {
+            pthread_join(g->thread, nullptr);
+            g->threadStarted = false;
+        }
+#endif
+    }
+
     // Frees every Vulkan and window object. The present thread is not running.
     void destroyAll() {
         if (g->device && g->loaded) {
@@ -1151,13 +1177,12 @@ namespace {
         if (g->instance && g->loaded) {
             destroySurface();
         }
-        if (g->childWindow) {
-            DestroyWindow(g->childWindow);
-            g->childWindow = nullptr;
-        }
+        g->window.reset();
+#if defined(_WIN32)
         if (g->timer) {
             CloseHandle(g->timer);
         }
+#endif
         delete g;
         g = nullptr;
     }
@@ -1166,7 +1191,7 @@ namespace {
 
 RR_API int fg_abi_version(void) { return FG_SHIM_ABI_VERSION; }
 
-RR_API int fg_instance_extensions(char* out, int capacity) {
+static int fg_instance_extensions_impl(char* out, int capacity) {
     std::vector<std::string> names;
     NVSDK_NGX_FeatureDiscoveryInfo info = discoveryInfo();
     uint32_t count = 0;
@@ -1176,12 +1201,13 @@ RR_API int fg_instance_extensions(char* out, int capacity) {
             addUnique(names, props[i].extensionName);
         }
     }
-    addUnique(names, VK_KHR_SURFACE_EXTENSION_NAME);
-    addUnique(names, VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+    for (const std::string& name : FgWindow::instanceExtensions()) {
+        addUnique(names, name);
+    }
     return writeList(names, out, capacity);
 }
 
-RR_API int fg_device_extensions(uint64_t instance, uint64_t physicalDevice, char* out, int capacity) {
+static int fg_device_extensions_impl(uint64_t instance, uint64_t physicalDevice, char* out, int capacity) {
     std::vector<std::string> names;
     NVSDK_NGX_FeatureDiscoveryInfo info = discoveryInfo();
     uint32_t count = 0;
@@ -1197,7 +1223,7 @@ RR_API int fg_device_extensions(uint64_t instance, uint64_t physicalDevice, char
     return writeList(names, out, capacity);
 }
 
-RR_API int fg_query(int* available, int* multiFrameCountMax, int* needsUpdatedDriver, int* featureInitResult) {
+static int fg_query_impl(int* available, int* multiFrameCountMax, int* needsUpdatedDriver, int* featureInitResult) {
     if (rr_ngx_device() == VK_NULL_HANDLE) {
         setError("NGX is not initialised");
         return 0;
@@ -1240,7 +1266,7 @@ RR_API int fg_start(const fg_start_info* info) {
         setError("fg_start called twice");
         return 0;
     }
-    if (info == nullptr || info->hwnd == 0 || info->device == 0) {
+    if (info == nullptr || info->window == 0 || info->device == 0) {
         setError("fg_start: missing device or window");
         return 0;
     }
@@ -1250,7 +1276,7 @@ RR_API int fg_start(const fg_start_info* info) {
         g->instance = reinterpret_cast<VkInstance>(info->instance);
         g->physicalDevice = reinterpret_cast<VkPhysicalDevice>(info->physical_device);
         g->device = reinterpret_cast<VkDevice>(info->device);
-        g->gameWindow = reinterpret_cast<HWND>(info->hwnd);
+        g->window = FgWindow::create(*info);
         g->vsync = info->vsync;
         g->wantWidth = info->width;
         g->wantHeight = info->height;
@@ -1280,9 +1306,13 @@ RR_API int fg_start(const fg_start_info* info) {
 
         std::string gameError;
         bool created = false;
-        if (info->window_mode != FG_WINDOW_CHILD) {
+        const std::string gameProblem = g->window->gameSurfaceProblem();
+        if (info->window_mode == FG_WINDOW_GAME && !gameProblem.empty()) {
+            fail(gameProblem);
+        }
+        if (info->window_mode != FG_WINDOW_CHILD && gameProblem.empty()) {
             try {
-                createSurface(g->gameWindow);
+                createSurface(false);
                 created = createSwapchain(info->width, info->height, info->vsync);
             } catch (const std::exception& e) {
                 gameError = e.what();
@@ -1294,8 +1324,7 @@ RR_API int fg_start(const fg_start_info* info) {
             }
         }
         if (g->surface == VK_NULL_HANDLE) {
-            g->childWindow = createChildWindow(g->gameWindow);
-            createSurface(g->childWindow);
+            createSurface(true);
             created = createSwapchain(info->width, info->height, info->vsync);
             if (!gameError.empty()) {
                 setError("swapchain on the game window failed (" + gameError + "); using a child window");
@@ -1304,8 +1333,10 @@ RR_API int fg_start(const fg_start_info* info) {
         if (!created) {
             g->swapchainStale = true;
         }
+#if defined(_WIN32)
         g->timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        g->thread = std::thread(threadMain);
+#endif
+        startPresentThread();
         return 1;
     } catch (const std::exception& e) {
         setError(e.what());
@@ -1314,16 +1345,16 @@ RR_API int fg_start(const fg_start_info* info) {
     }
 }
 
-RR_API int fg_resize(uint32_t width, uint32_t height, int vsync) {
+RR_API int fg_resize(uint32_t width, uint32_t height, uint32_t logical_width, uint32_t logical_height, int vsync) {
     if (g == nullptr) {
         setError("frame generation is not started");
         return 0;
     }
-    if (g->childWindow) {
-        RECT rc = {};
-        GetClientRect(g->gameWindow, &rc);
-        SetWindowPos(g->childWindow, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+    try {
+        g->window->resize(width, height, logical_width, logical_height);
+    } catch (const std::exception& e) {
+        setError(e.what());
+        return 0;
     }
     g->wantWidth = width;
     g->wantHeight = height;
@@ -1409,10 +1440,9 @@ RR_API void fg_stop(void) {
         g->stopping = true;
     }
     g->cv.notify_all();
-    if (g->thread.joinable()) {
-        g->thread.join();
-    }
-    destroyAll();
+    joinPresentThread();
+    // destroyAll releases the DLSS-G feature, an NGX call.
+    rr_ngx_call([] { destroyAll(); });
 }
 
 RR_API int fg_stats(double* out, int n) {
@@ -1452,7 +1482,7 @@ RR_API int fg_stats(double* out, int n) {
         v[1] = g->intervalEma > 0.0 ? 1.0 / g->intervalEma : 0.0;
     }
     v[2] = std::max(0.0, v[0] - v[1]);
-    v[7] = g->childWindow ? 1.0 : 0.0;
+    v[7] = (g->window && g->window->hasChild()) ? 1.0 : 0.0;
     v[9] = static_cast<double>(g->presentMode);
     {
         std::lock_guard<std::mutex> guard(g->statsMutex);
@@ -1472,4 +1502,24 @@ RR_API const char* fg_last_error(void) {
     std::lock_guard<std::mutex> guard(g_errorMutex);
     copy = g_error;
     return copy.c_str();
+}
+
+// Entry points that reach NGX from a JVM thread; see rr_ngx_call.
+
+RR_API int fg_instance_extensions(char* out, int capacity) {
+    int result = -1;
+    rr_ngx_call([&] { result = fg_instance_extensions_impl(out, capacity); });
+    return result;
+}
+
+RR_API int fg_device_extensions(uint64_t instance, uint64_t physicalDevice, char* out, int capacity) {
+    int result = -1;
+    rr_ngx_call([&] { result = fg_device_extensions_impl(instance, physicalDevice, out, capacity); });
+    return result;
+}
+
+RR_API int fg_query(int* available, int* multiFrameCountMax, int* needsUpdatedDriver, int* featureInitResult) {
+    int result = 0;
+    rr_ngx_call([&] { result = fg_query_impl(available, multiFrameCountMax, needsUpdatedDriver, featureInitResult); });
+    return result;
 }

@@ -2,7 +2,9 @@
 
 // NGX state shared by the RR and frame generation halves of the shim.
 
+#include <functional>
 #include <mutex>
+#include <string>
 
 #include <vulkan/vulkan.h>
 
@@ -18,3 +20,10 @@ const NVSDK_NGX_FeatureCommonInfo* rr_ngx_feature_info();
 
 // The VkDevice NGX was initialised on, or VK_NULL_HANDLE before rr_init.
 VkDevice rr_ngx_device();
+
+// Runs job where NGX can be called from a JVM thread: inline on Windows, on the shim's large-stack NGX
+// thread on Linux (NGX keeps about 1 MiB on the stack; JVM threads have 1 MiB). Waits for it.
+void rr_ngx_call(const std::function<void()>& job);
+
+// UTF-8 of an NGX wide string (UTF-16 on Windows, UTF-32 on Linux).
+std::string rr_ngx_narrow(const wchar_t* wide);
