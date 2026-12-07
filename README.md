@@ -110,9 +110,8 @@ one when every file was copied. Each copy runs only while its new file or folder
   SDK's `nvsdk_ngx_d.lib` and is distributed only under `licenses/rr_shim-binary-terms.txt`, which keeps
   NVIDIA's protections: no reverse engineering, no modifying or redistributing it or its NVIDIA
   components, no bypassing NVIDIA's limitations, NVIDIA keeps all rights.
-- The Linux `librr_shim.so` likewise contains NVIDIA object code, from the SDK's `libnvsdk_ngx.a`.
-  `licenses/rr_shim-binary-terms.txt` names only `rr_shim.dll` so far; it has to cover `librr_shim.so`
-  before a Linux binary is published.
+- The Linux `librr_shim.so` likewise contains NVIDIA object code, from the SDK's `libnvsdk_ngx.a`, and is
+  distributed only under the same `licenses/rr_shim-binary-terms.txt`.
 - The mod jar contains no NVIDIA material. `nvngx_dlssd.dll`, `nvngx_dlssg.dll` and the Linux
   `libnvidia-ngx-*.so` libraries are never shipped; users get them from NVIDIA.
 - DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK. NVIDIA, NVIDIA RTX, GeForce RTX

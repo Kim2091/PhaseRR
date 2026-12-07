@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0
+
+- Linux support, for DLSS Ray Reconstruction and DLSS Frame Generation. The shim builds on Linux as
+  `librr_shim.so` (`native/build.sh`), and NVIDIA's `libnvidia-ngx-dlssd.so.<version>` and
+  `libnvidia-ngx-dlssg.so.<version>` go in `config/phaserr/` in place of the DLLs.
+- On Linux every NGX call runs on one thread with a 64 MiB stack: NVIDIA's Linux NGX puts about 1 MiB on
+  the stack in `NVSDK_NGX_VULKAN_GetFeatureRequirements`, which overflowed the JVM's thread stacks and
+  crashed the game with no log.
+- OpenGL-backend interop uses opaque file descriptors on Linux (`GL_EXT_memory_object_fd`,
+  `GL_EXT_semaphore_fd`).
+- Frame generation on Linux presents on the game window or a child window on X11, and on a subsurface
+  over the game window on Wayland (never on the game's own surface, which belongs to its EGL context).
+  The subsurface follows HiDPI and fractional scales, also when the window moves to another monitor.
+- The frame generation shim interface is now version 2 (`fg_start_info` carries the window system and
+  the logical window size). A 0.8.0 `rr_shim.dll` still runs Ray Reconstruction with this jar, but frame
+  generation needs a rebuilt shim.
+- A Windows "DLL folder" path in a config copied from Windows is ignored on Linux, with a warning.
+- `licenses/rr_shim-binary-terms.txt` covers `librr_shim.so` as well as `rr_shim.dll`.
+
 ## 0.8.0
 
 - Renamed from Photon DLSS-RR to PhaseRR, as the pack is renamed to Phase Shaders; "Photon" is another
