@@ -88,6 +88,8 @@ else()
   target_link_options(rr_shim PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined
     "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
   set_property(TARGET rr_shim APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+  # Release builds drop the symbol table (the exports stay), as the Windows DLL carries none.
+  target_link_options(rr_shim PRIVATE $<$<CONFIG:Release>:-s>)
   target_link_libraries(rr_shim PRIVATE "${NGX_LIBRARY}" ${CMAKE_DL_LIBS} pthread)
 endif()
 
