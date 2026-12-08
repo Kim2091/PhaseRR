@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- DLSS Frame Generation (2x, and 3x and 4x multi frame generation) on Minecraft's Vulkan backend with
+  Iris 1.12. Not tested on a GPU yet. The shim presents from an extra queue the mod adds to Minecraft's
+  graphics queue family, on a child window (X11, Windows) or subsurface (Wayland) over the game window;
+  Minecraft's own swapchain stays idle while it runs. DLSS-G's inputs are built in Minecraft's command
+  buffers on its own device, so nothing is shared between APIs.
+- When frame generation is on but cannot run, the reason shows once in game (a toast and a chat line), not
+  only on the Mod Menu status line. A wait for the first DLSS-RR frame shows only after 15 s in a world.
+- The frame generation shim interface is now version 3 (`fg_start_info.reserved` became `flags`, with
+  `FG_START_NATIVE_IMAGES`). The OpenGL path still runs on a 0.9.0 shim (ABI 2); the Vulkan backend needs
+  the new shim and says so when the old one is installed.
+
 ## 0.9.0
 
 - Linux support, for DLSS Ray Reconstruction and DLSS Frame Generation. The shim builds on Linux as

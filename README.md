@@ -15,7 +15,7 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 | Entity motion vectors | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
 | Voxel upload | yes | not ported | not ported |
-| Frame generation | yes | yes (not tested in game) | not ported |
+| Frame generation | yes | yes (not tested in game) | yes, new, not tested on a GPU (shim ABI 3) |
 | Debug interop tests | yes | yes | skipped |
 
 Iris 1.12 on OpenGL and entity motion vectors with Iris 1.12 are new in 0.7.0 and not tested in game yet.
@@ -169,8 +169,14 @@ With Minecraft on its Vulkan backend and the Iris 1.12 build, the mod:
   or the RR mode changes, frees them when a dimension or pack has no RR guides, and resets RR's history on
   a pack reload or a teleport.
 
+Frame generation runs on the Vulkan backend too (not tested on a GPU yet): the mod adds a queue to
+Minecraft's graphics family for its present thread, builds DLSS-G's inputs in Minecraft's own command
+buffers, skips Minecraft's swapchain acquire and present while it runs, and presents on a child surface
+over the game window. It needs the shim from the same release (frame generation ABI 3). See "Vulkan
+backend" in `docs/FRAME-GENERATION.md`.
+
 Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
-not written, so Phase Shaders' Voxel Source Auto keeps its own voxels), full-window depth, frame generation, and
+not written, so Phase Shaders' Voxel Source Auto keeps its own voxels), full-window depth, and
 the Debug tests that check the OpenGL interop. Entity motion vectors work on both backends (see "The vertex
 attribute the mod adds").
 
@@ -197,7 +203,8 @@ Mod Menu -> PhaseRR -> Frame Generation: "DLSS Frame Generation" Off (default), 
 watermark). While it is on, the mod presents through its own Vulkan swapchain and DLSS-G generates frames
 between the pack's real frames; menus pass through. "Present only" uses the same path without generated
 frames, to compare pacing and input feel with Off. Status shows "Frame generation" and "Frame generation
-support". See `docs/FRAME-GENERATION.md`.
+support". When it is on but cannot start or stops after an error, the reason shows once in game as a toast
+and a chat line. Both backends (the Vulkan backend needs Iris 1.12). See `docs/FRAME-GENERATION.md`.
 
 On Linux the swapchain goes where SDL's window lives:
 
