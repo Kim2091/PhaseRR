@@ -56,6 +56,7 @@ public final class RrRuntime {
     private long overlayUntilNanos;
 
     private RrFrame frame;
+    private final PresetChoice presets = new PresetChoice();
     private double[] anchor;
     private String frameFailure;
     private int[] failedSize;
@@ -442,10 +443,11 @@ public final class RrRuntime {
             bypassedLastFrame = false;
             if (frame == null || frame.renderWidth != req.renderWidth() || frame.renderHeight != req.renderHeight()
                 || frame.outputWidth != req.outputWidth() || frame.outputHeight != req.outputHeight()
-                || frame.mode != mode.ngx) {
+                || frame.mode != mode.ngx || presets.changed(s.preset())) {
                 closeFrame();
                 frame = new RrFrame(vk, ngx, glDone, vkDone, req.renderWidth(), req.renderHeight(),
-                    req.outputWidth(), req.outputHeight(), mode.ngx);
+                    req.outputWidth(), req.outputHeight(), mode.ngx, presets.toTry(s.preset()));
+                presets.created(s.preset(), frame.preset, frame.presetFallback);
                 reset = true;
                 describeFrame(mode);
             }
@@ -586,8 +588,9 @@ public final class RrRuntime {
         } catch (RuntimeException ignored) {
         }
         RrStatus.set("RR feature", String.format(Locale.ROOT,
-            "%s, render %dx%d -> output %dx%d, preset Default%s; VRAM: NGX %s, shared images %.1f MB",
-            mode, frame.renderWidth, frame.renderHeight, frame.outputWidth, frame.outputHeight, range,
+            "%s, render %dx%d -> output %dx%d, preset %s%s; VRAM: NGX %s, shared images %.1f MB",
+            mode, frame.renderWidth, frame.renderHeight, frame.outputWidth, frame.outputHeight,
+            presets.describe(), range,
             ngxBytes > 0 ? String.format(Locale.ROOT, "%.1f MB", ngxBytes / 1048576.0) : "n/a",
             frame.sharedBytes() / 1048576.0));
     }
