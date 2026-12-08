@@ -183,7 +183,7 @@ final class FgLatency {
 
     /**
      * The "Frame generation latency" status line. stats: the shim's fg_stats (index 13: hand-off to the
-     * real frame's present); generated: frames generated per real frame now.
+     * real frame's present); vsync: whether the swapchain waits for vblank.
      */
     String describe(FgLowLatency mode, double[] stats, boolean vsync) {
         StringBuilder sb = new StringBuilder();
