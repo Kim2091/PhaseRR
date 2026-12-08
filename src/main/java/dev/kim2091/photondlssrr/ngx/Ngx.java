@@ -31,7 +31,12 @@ public final class Ngx {
     /** NGX takes wchar_t paths: UTF-16 on Windows, UTF-32 on Linux. */
     private static final Charset WCHAR = Platform.WINDOWS ? StandardCharsets.UTF_16LE : Charset.forName("UTF-32LE");
     private static final int WCHAR_SIZE = Platform.WINDOWS ? 2 : 4;
-    public static final int ABI_VERSION = 3;
+    /**
+     * The shim ABI this jar writes. ABI 3 shims (PhaseRR 0.9.0 and older) still load: their rr_inputs
+     * ends before the bias-current-colour mask, which then stays unbound.
+     */
+    public static final int ABI_VERSION = 4;
+    public static final int MIN_ABI_VERSION = 3;
 
     public static final int MODE_DLAA = 0;
     public static final int MODE_QUALITY = 1;
@@ -44,9 +49,13 @@ public final class Ngx {
     private static final int RR_SCALARS_SIZE = 32;
     private static final int RR_HIT_DISTANCE_OFFSET = 8 * RR_IMAGE_SIZE + RR_SCALARS_SIZE;
     private static final int RR_MATRICES_OFFSET = RR_HIT_DISTANCE_OFFSET + RR_IMAGE_SIZE;
-    private static final int RR_INPUTS_SIZE = RR_MATRICES_OFFSET + 2 * 16 * 4;
+    private static final int RR_INPUTS_SIZE_V3 = RR_MATRICES_OFFSET + 2 * 16 * 4;
+    private static final int RR_BIAS_MASK_OFFSET = RR_INPUTS_SIZE_V3;
+    private static final int RR_INPUTS_SIZE = RR_BIAS_MASK_OFFSET + RR_IMAGE_SIZE;
 
     private final Arena arena = Arena.ofShared();
+    /** The loaded shim's ABI version; set by {@link #load}. */
+    private int abi = ABI_VERSION;
     private final MethodHandle abiVersion;
     private final MethodHandle instanceExtensions;
     private final MethodHandle deviceExtensions;
@@ -147,15 +156,22 @@ public final class Ngx {
         try {
             Ngx ngx = new Ngx(shim.toAbsolutePath());
             int abi = ngx.abiVersion();
-            if (abi != ABI_VERSION) {
-                reasonOut.append(SHIM_NAME).append(" ABI ").append(abi).append(", expected ").append(ABI_VERSION);
+            if (abi < MIN_ABI_VERSION || abi > ABI_VERSION) {
+                reasonOut.append(SHIM_NAME).append(" ABI ").append(abi).append(", expected ").append(MIN_ABI_VERSION)
+                    .append(" to ").append(ABI_VERSION);
                 return null;
             }
+            ngx.abi = abi;
             return ngx;
         } catch (Throwable t) {
             reasonOut.append("could not load ").append(shim.toAbsolutePath()).append(": ").append(t);
             return null;
         }
+    }
+
+    /** Whether the loaded shim passes the bias-current-colour mask to NGX (ABI 4 and later). */
+    public boolean supportsChangeMask() {
+        return abi >= 4;
     }
 
     public int abiVersion() {
@@ -317,11 +333,16 @@ public final class Ngx {
         public Image specularHitDistance;
         /** Row-major matrices for left multiplication, 16 floats each; used only with the hit distance. */
         public float[] worldToView, viewToClip;
+        /**
+         * The bias-current-colour mask (one channel, 0 to 1: 1 drops RR's history at that pixel); null leaves
+         * it unbound. Ignored by an ABI 3 shim.
+         */
+        public Image biasCurrentColorMask;
     }
 
     public void evaluate(long commandBuffer, Inputs in) {
         try (Arena a = Arena.ofConfined()) {
-            MemorySegment s = a.allocate(RR_INPUTS_SIZE, 8);
+            MemorySegment s = a.allocate(abi >= 4 ? RR_INPUTS_SIZE : RR_INPUTS_SIZE_V3, 8);
             Image[] images = {in.color, in.diffuseAlbedo, in.specularAlbedo, in.normals, in.roughness, in.depth,
                 in.motion, in.output};
             for (int i = 0; i < images.length; i++) {
@@ -346,6 +367,9 @@ public final class Ngx {
                     s.set(JAVA_FLOAT, RR_MATRICES_OFFSET + 4L * i, in.worldToView[i]);
                     s.set(JAVA_FLOAT, RR_MATRICES_OFFSET + 64L + 4L * i, in.viewToClip[i]);
                 }
+            }
+            if (abi >= 4) {
+                putImage(s, RR_BIAS_MASK_OFFSET, in.biasCurrentColorMask);
             }
             int ok = (int) evaluate.invokeExact(commandBuffer, s);
             drainLog();

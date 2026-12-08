@@ -115,8 +115,9 @@ final class GlIris112Hook {
                 return;
             }
             boolean hasHitDistance = motion.size() >= VkGuides.HIT_DISTANCE_BYTES;
+            boolean hasChangeMask = motion.size() >= VkGuides.CHANGE_MASK_BYTES;
             String small = Iris112Parts.guideSizes(normalBuf, albedoBuf, motionBuf, handshakeBuf, renderW, renderH,
-                hasHitDistance, RrFrame.HANDSHAKE_BYTES);
+                hasChangeMask ? 4 : hasHitDistance ? 3 : 2, RrFrame.HANDSHAKE_BYTES);
             if (small != null) {
                 layoutProblem(rt, small);
                 return;
@@ -139,7 +140,8 @@ final class GlIris112Hook {
             int frameCounter = SystemTimeUniforms.COUNTER.getAsInt();
             WindowDepth.arm(renderW, renderH, outW, outH, frameCounter);
             rt.runFrame(new FrameRequest(glColor.glId(), outW, outH, renderW, renderH, normals.scaleX(), normalId,
-                albedoId, motionId, handshakeId, frameCounter, reset, hasHitDistance, Iris112Parts.cameraView()));
+                albedoId, motionId, handshakeId, frameCounter, reset, hasHitDistance, hasChangeMask,
+                Iris112Parts.cameraView()));
         } catch (ClassCastException | LinkageError e) {
             layoutProblem(rt, String.valueOf(e));
         } catch (Throwable t) {

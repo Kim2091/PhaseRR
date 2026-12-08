@@ -18,7 +18,9 @@
 
 #include <wchar.h>
 
-#define RR_SHIM_ABI_VERSION 3
+// 4: rr_inputs ends with the bias-current-colour mask. The jar still loads ABI 3 shims (it then writes
+// the 448-byte rr_inputs and leaves the mask unbound).
+#define RR_SHIM_ABI_VERSION 4
 
 // Scale modes, in the order the mod's config uses.
 enum rr_mode {
@@ -39,7 +41,7 @@ typedef struct rr_image {
     uint32_t reserved;
 } rr_image;
 
-// Per-frame inputs. 448 bytes.
+// Per-frame inputs. 480 bytes.
 typedef struct rr_inputs {
     rr_image color;
     rr_image diffuse_albedo;
@@ -62,6 +64,9 @@ typedef struct rr_inputs {
     // Row-major matrices for left multiplication (row vector times matrix), as NGX expects them.
     float world_to_view[16];
     float view_to_clip[16];
+    // ABI 4: one channel, 0 to 1, at the render size; 1 makes RR take the current colour at that pixel
+    // and keep no history (a surface new this frame). Its view 0 leaves it unbound.
+    rr_image bias_current_color_mask;
 } rr_inputs;
 
 RR_API int rr_abi_version(void);

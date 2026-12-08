@@ -144,6 +144,14 @@ public final class VkRrRuntime {
 
             float jx = RrRuntime.r2(RrRuntime.JITTER_A_X, req.frameCounter());
             float jy = RrRuntime.r2(RrRuntime.JITTER_A_Y, req.frameCounter());
+            boolean useChangeMask = src.hasChangeMask() && s.changeMask() && ngx.supportsChangeMask();
+            RrStatus.setIfChanged("Changed-surface mask",
+                RrRuntime.changeMaskStatus(src.hasChangeMask(), s, ngx, useChangeMask));
+            if (src.hasChangeMask() && !useChangeMask) {
+                src = new VkRrFrame.Sources(src.colorImage(), src.colorFormat(), src.colorWidth(), src.colorHeight(),
+                    src.normalBuffer(), src.albedoBuffer(), src.motionDepthBuffer(), src.handshakeBuffer(),
+                    src.hasHitDistance(), false);
+            }
             frame.record(cmd, src, new RrFrame.Params(req.frameCounter(), 0.5f * jx, 0.5f * jy, reset, frameTimeMs,
                 worldToView, viewToClip), s.invertJitterX(), s.invertJitterY());
             ngx.drainLog();

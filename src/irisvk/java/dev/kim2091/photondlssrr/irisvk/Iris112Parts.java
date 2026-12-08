@@ -57,11 +57,11 @@ final class Iris112Parts {
 
     /** The size problem of the guide and handshake buffers at this render size, or null. */
     static String guideSizes(ShaderStorageBuffer normals, ShaderStorageBuffer albedo, ShaderStorageBuffer motion,
-                             ShaderStorageBuffer handshake, int renderW, int renderH, boolean hasHitDistance,
+                             ShaderStorageBuffer handshake, int renderW, int renderH, int motionPlanes,
                              int handshakeBytes) {
         long plane = 4L * renderW * renderH;
         return first(tooSmall(normals, 2 * plane, "2"), tooSmall(albedo, 2 * plane, "3"),
-            tooSmall(motion, (hasHitDistance ? 3 : 2) * plane, "9"), tooSmall(handshake, handshakeBytes, "10"));
+            tooSmall(motion, motionPlanes * plane, "9"), tooSmall(handshake, handshakeBytes, "10"));
     }
 
     static String first(String... values) {
