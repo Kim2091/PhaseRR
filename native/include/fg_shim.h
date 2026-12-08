@@ -16,7 +16,11 @@
 // 4: fg_start_info.reserved became flags (FG_START_NATIVE_IMAGES, for Minecraft's Vulkan backend; same
 //    layout as 2, a caller that passes flags 0 gets the ABI 2 behaviour), and DLSS-G is created with the
 //    size of its depth and motion (DLSSG.InternalWidth/Height, which the SDK's Vulkan create helper drops).
-#define FG_SHIM_ABI_VERSION 4
+// 5: low latency (NVIDIA Reflex through VK_NV_low_latency2): fg_start_flags gains FG_START_LOW_LATENCY, and
+//    fg_latency_mode, fg_latency_sleep, fg_latency_marker and fg_latency_stats are new; fg_stats fills a 14th
+//    value. No struct changed; a caller that neither sets the flag nor calls the new functions gets ABI 4's
+//    behaviour.
+#define FG_SHIM_ABI_VERSION 5
 
 // Which window the swapchain is created on.
 enum fg_window_mode {
@@ -38,6 +42,21 @@ enum fg_start_flags {
     // they are not acquired from or released to VK_QUEUE_FAMILY_EXTERNAL. Minecraft's Vulkan backend, where
     // the mod's images live on Minecraft's device and gl_done is signalled by Minecraft's own submission.
     FG_START_NATIVE_IMAGES = 1,
+    // ABI 5: the device was created with VK_NV_low_latency2 and VK_KHR_present_id (and timeline semaphores,
+    // Vulkan 1.2). The swapchain is created for low latency, the present queue is marked out of band, and
+    // fg_latency_* drive NVIDIA Reflex on that swapchain.
+    FG_START_LOW_LATENCY = 2,
+};
+
+// fg_latency_marker's markers: the values of VkLatencyMarkerNV.
+enum fg_latency_marker_kind {
+    FG_LATENCY_SIMULATION_START = 0,
+    FG_LATENCY_SIMULATION_END = 1,
+    FG_LATENCY_RENDERSUBMIT_START = 2,
+    FG_LATENCY_RENDERSUBMIT_END = 3,
+    FG_LATENCY_PRESENT_START = 4,
+    FG_LATENCY_PRESENT_END = 5,
+    FG_LATENCY_INPUT_SAMPLE = 6,
 };
 
 typedef struct fg_start_info {
@@ -130,7 +149,34 @@ RR_API void fg_stop(void);
 // deviation ms, DLSS-G GPU ms, generated frames dropped because the next frame was late, swapchain on the
 // child window (0/1), generated frames of the last real frame, swapchain present mode, generated frames
 // DLSS-G asked not to show, ms from a frame's submit to its generated frames being ready, ms a frame waited
-// in the queue before the present thread took it. Returns the count.
+// in the queue before the present thread took it, and (ABI 5) ms from a frame's submit to the present of its
+// real frame. Returns the count.
 RR_API int fg_stats(double* out, int n);
+
+// Low latency (ABI 5): NVIDIA Reflex on the shim's swapchain through VK_NV_low_latency2. Needs
+// FG_START_LOW_LATENCY at fg_start; without it, or when the driver lacks the entry points, the functions
+// return 0 and fg_last_error() says why. Render thread, except fg_latency_stats (any thread). DLSS-G itself
+// takes no Reflex input through NGX: the markers and the sleep are the driver's.
+
+// mode: 0 off, 1 on, 2 on with boost (the GPU keeps its clocks up). min_interval_us: the shortest time
+// between two sleeps (a frame cap), 0 for none. Kept for the swapchains the present thread creates later.
+RR_API int fg_latency_mode(int mode, uint32_t min_interval_us);
+
+// The Reflex sleep, at the start of a frame before input is read: the driver holds the caller until
+// starting the frame will not queue it behind the GPU (and the frame cap is met). Waits at most about a
+// frame (and never longer than timeout_ms); a sleep that overruns finishes on the shim's own thread.
+// Returns 1 when the mode is on and the sleep ran or timed out, 0 otherwise.
+RR_API int fg_latency_sleep(uint32_t timeout_ms);
+
+// One marker (fg_latency_marker_kind) of frame frame_id (counts up from 1, one per frame, the same id for
+// all markers of a frame). Skipped while a sleep is in progress: the driver would hold the caller for it.
+RR_API int fg_latency_marker(int marker, uint64_t frame_id);
+
+// Fills out[0..n): low latency set up (0/1), mode in effect (0 off, 1 on, 2 boost), mean ms the caller
+// waited in fg_latency_sleep, then the driver's report (vkGetLatencyTimingsNV, the mean over the frames it
+// reports, 0 when there are none): frames reported, simulation start to GPU render end ms, simulation ms,
+// render submit ms, present call ms, GPU render ms, input sample to GPU render end ms, newest frame id;
+// then the frame cap in microseconds. Returns the count.
+RR_API int fg_latency_stats(double* out, int n);
 
 RR_API const char* fg_last_error(void);

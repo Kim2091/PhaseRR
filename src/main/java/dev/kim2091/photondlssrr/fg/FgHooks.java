@@ -80,6 +80,30 @@ public final class FgHooks {
         return mc.level != null && mc.gui.screen() == null;
     }
 
+    /**
+     * Minecraft.run, just before it polls input (RenderSystem.pollEvents) for the next tick and frame: the
+     * low latency wait (Reflex or the frame cap) and the start of the frame's Reflex markers.
+     */
+    public static void frameStart() {
+        if (Backend.isVulkan()) {
+            FgVkRuntime.get().frameStart(VK_ENCODER);
+        } else {
+            FgRuntime.get().frameStart();
+        }
+    }
+
+    /** Minecraft.renderFrame, just before GameRenderer.render records the frame. */
+    public static void beforeRender() {
+        if (Backend.isVulkan()) {
+            FgVkRuntime.get().beforeRender();
+        }
+    }
+
+    /** The F3 line: frame generation's rate and latency. */
+    public static String debugLine() {
+        return Backend.isVulkan() ? FgVkRuntime.get().debugLine() : FgRuntime.get().debugLine();
+    }
+
     /** Minecraft.renderFrame, at its start. */
     public static void beginFrame() {
         FgNotice.frame(gameFrame());

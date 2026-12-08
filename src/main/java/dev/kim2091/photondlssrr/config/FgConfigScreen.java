@@ -2,6 +2,7 @@ package dev.kim2091.photondlssrr.config;
 
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgDebug;
+import dev.kim2091.photondlssrr.fg.FgLowLatency;
 import dev.kim2091.photondlssrr.fg.FgMode;
 
 import me.shedaniel.clothconfig2.api.ConfigBuilder;
@@ -26,6 +27,14 @@ final class FgConfigScreen {
             .setTooltip(Component.translatable("phaserr.config.fg.mode.tooltip",
                 orNone(RrStatus.get("Frame generation support"))))
             .setSaveConsumer(v -> fg.mode = v.name())
+            .build());
+        cat.addEntry(eb.startEnumSelector(Component.translatable("phaserr.config.fg.low_latency"), FgLowLatency.class,
+                FgLowLatency.parse(fg.lowLatency))
+            .setDefaultValue(FgLowLatency.ON)
+            .setEnumNameProvider(e -> Component.translatable("phaserr.config.fg.low_latency."
+                + e.name().toLowerCase()))
+            .setTooltip(Component.translatable("phaserr.config.fg.low_latency.tooltip"))
+            .setSaveConsumer(v -> fg.lowLatency = v.name())
             .build());
         cat.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.fg.ui"), fg.uiRecomposition)
             .setDefaultValue(true)
@@ -86,6 +95,8 @@ final class FgConfigScreen {
         cat.addEntry(eb.startTextDescription(Component.literal("Inputs: "
             + orNone(RrStatus.get("Frame generation inputs")))).build());
         cat.addEntry(eb.startTextDescription(Component.literal(orNone(RrStatus.get("Frame generation")))).build());
+        cat.addEntry(eb.startTextDescription(Component.literal("Latency: "
+            + orNone(RrStatus.get("Frame generation latency")))).build());
     }
 
     private static String orNone(String s) {

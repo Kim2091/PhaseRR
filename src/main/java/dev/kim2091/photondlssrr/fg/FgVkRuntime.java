@@ -47,6 +47,7 @@ import org.lwjgl.vulkan.*;
 public final class FgVkRuntime {
     private static final FgVkRuntime INSTANCE = new FgVkRuntime();
     private static final String STATUS = "Frame generation";
+    static final String LATENCY_STATUS = "Frame generation latency";
     private static final int SLOTS = 2;
     private static final int WAIT_MS = 2000;
     private static final double ANCHOR_RANGE_BLOCKS = 4096.0;
@@ -100,6 +101,9 @@ public final class FgVkRuntime {
     private float jitterY;
     private double[] anchor;
     private final FgNative.Frame frame = new FgNative.Frame();
+    private final FgLatency latency = new FgLatency();
+    private int lastGenerated;
+    private volatile String debugLine = "off";
     private long lastStatusNanos;
     private long lastLogNanos;
 
@@ -161,6 +165,42 @@ public final class FgVkRuntime {
     }
 
     /**
+     * Minecraft.run, before it polls input for the next frame: while frame generation runs, waits for the
+     * frame's image set here (before input is read, so the wait does not age the input), then runs the low
+     * latency sleep (Reflex or the frame cap) and starts the frame's Reflex markers.
+     */
+    public void frameStart(Encoder encoder) {
+        if (!started || teardownPending || restart || failure != null || !wanted()) {
+            return;
+        }
+        try {
+            if (!slotOpen) {
+                openSlot(encoder);
+            }
+            latency.frameStart(settings().lowLatency(), latency.capInterval(sdlWindow, vsync, lastGenerated));
+        } catch (Throwable t) {
+            fail("the low latency wait failed", t);
+        }
+    }
+
+    /** GameRenderer.render is about to record the frame: simulation ends, render submission starts. */
+    public void beforeRender() {
+        if (started && failure == null) {
+            try {
+                latency.marker(FgNative.MARKER_SIMULATION_END);
+                latency.marker(FgNative.MARKER_RENDERSUBMIT_START);
+            } catch (Throwable t) {
+                fail("a Reflex marker failed", t);
+            }
+        }
+    }
+
+    /** One line for the F3 screen. */
+    public String debugLine() {
+        return debugLine;
+    }
+
+    /**
      * Minecraft.renderFrame, before anything of the frame: stops or starts frame generation, waits for a
      * free image set and makes the frame's submission wait until the present thread has released it.
      */
@@ -186,19 +226,24 @@ public final class FgVkRuntime {
             if (slotOpen) {
                 return;
             }
-            int s = frameIndex % SLOTS;
-            int r = fg.beginSlot(s, WAIT_MS);
-            if (r == 1) {
-                encoder.waitSemaphore(slots[s].vkDone, ALL_COMMANDS_2);
-            }
-            slotOpen = true;
-            acquireSkipped = false;
-            pendingSubmit = false;
-            haveGuides = false;
-            haveHudless = false;
+            openSlot(encoder);
         } catch (Throwable t) {
             fail("the present thread stopped", t);
         }
+    }
+
+    /** Waits for the frame's image set and makes the next submission wait until the present thread freed it. */
+    private void openSlot(Encoder encoder) {
+        int s = frameIndex % SLOTS;
+        int r = fg.beginSlot(s, WAIT_MS);
+        if (r == 1) {
+            encoder.waitSemaphore(slots[s].vkDone, ALL_COMMANDS_2);
+        }
+        slotOpen = true;
+        acquireSkipped = false;
+        pendingSubmit = false;
+        haveGuides = false;
+        haveHudless = false;
     }
 
     /**
@@ -334,7 +379,10 @@ public final class FgVkRuntime {
         }
         pendingSubmit = false;
         try {
+            latency.beforeHandOff();
             fg.submit(frame);
+            latency.handedOff();
+            lastGenerated = pendingGenerated;
             boolean guides = frame.multiFrameCount > 0;
             frameIndex++;
             slotOpen = false;
@@ -452,10 +500,10 @@ public final class FgVkRuntime {
         if (fg == null) {
             return refuse("shim: " + (shim == null ? VkNgxBoot.shimProblem() : nativeProblem));
         }
-        if (fg.abi() != FgNative.ABI_VERSION) {
+        if (fg.abi() < FgNative.PRE_LATENCY_ABI_VERSION) {
             return refuse("frame generation on the Vulkan backend needs the shim's frame generation ABI "
-                + FgNative.ABI_VERSION + "; the installed shim has " + fg.abi()
-                + " (install the shim from the same build as the jar)");
+                + FgNative.ABI_VERSION + " (or " + FgNative.PRE_LATENCY_ABI_VERSION + " without Reflex); the "
+                + "installed shim has " + fg.abi() + " (install the shim from the same build as the jar)");
         }
         String boot = VkNgxBoot.fgProblem();
         if (boot != null) {
@@ -497,12 +545,14 @@ public final class FgVkRuntime {
                 s.renderDone = semaphore();
                 s.vkDone = semaphore();
             }
+            // Reflex needs the shim's low latency functions and a device made with VK_NV_low_latency2.
+            boolean lowLatency = fg.hasLatency() && VkNgxBoot.lowLatencyEnabled();
             // The game window holds Minecraft's own swapchain, so the mod's always goes on a child surface.
             fg.start(new FgNative.StartInfo(dev.instance().address(), dev.physicalDevice().address(),
                 dev.device().address(), dev.vkGetInstanceProcAddr(), dev.vkGetDeviceProcAddr(), win.window(),
                 FgVkQueue.family(), FgVkQueue.index(), surfaceWidth, surfaceHeight, vsync, WINDOW_CHILD,
                 dev.timestampPeriodNs(), dev.timestampValidBits(), win.display(), win.system(), win.logicalWidth(),
-                win.logicalHeight(), FgNative.START_NATIVE_IMAGES));
+                win.logicalHeight(), FgNative.START_NATIVE_IMAGES | (lowLatency ? FgNative.START_LOW_LATENCY : 0)));
             started = true;
             frameIndex = 0;
             slotOpen = false;
@@ -510,9 +560,19 @@ public final class FgVkRuntime {
             previous = null;
             anchor = null;
             String note = fg.lastError();
+            String reflexProblem = !fg.hasLatency() ? "the shim is from an older build (frame generation ABI "
+                + fg.abi() + ")" : !VkNgxBoot.lowLatencyEnabled() ? VkNgxBoot.lowLatencyProblem() : null;
+            boolean reflex = lowLatency && fg.latencyMode(0, 0);
+            if (lowLatency && !reflex) {
+                reflexProblem = fg.lastError();
+            }
+            latency.attach(fg, reflex, reflexProblem);
+            lastGenerated = 0;
             RrLog.info("Frame generation started on the Vulkan backend: " + settings().mode() + ", swapchain "
                 + surfaceWidth + "x" + surfaceHeight + " on a child surface, present queue " + FgVkQueue.index()
-                + " of family " + FgVkQueue.family() + (note.isEmpty() ? "" : " (" + note + ")"));
+                + " of family " + FgVkQueue.family() + (note.isEmpty() ? "" : " (" + note + ")") + "; Reflex "
+                + (reflex ? "available" : "unavailable: " + reflexProblem) + ", low latency setting "
+                + settings().lowLatency());
             RrStatus.set(STATUS, "started (Vulkan backend)" + (note.isEmpty() ? "" : " (" + note + ")"));
             FgNotice.running();
             return true;
@@ -541,9 +601,14 @@ public final class FgVkRuntime {
             generated == 0 ? " (passing through: menu, no RR guides or Present only)" : "", (long) st[6],
             (long) st[10], presentMode((int) st[9]), st[7] != 0 ? "child" : "game", maxText(multiFrameMax));
         RrStatus.setQuiet(STATUS, text);
+        String lat = latency.describe(settings().lowLatency(), st, vsync);
+        RrStatus.setQuiet(LATENCY_STATUS, lat);
+        debugLine = String.format(Locale.ROOT, "%s %.0f fps (real %.0f), %s", settings().mode(), st[0], st[1],
+            latency.shortText(settings().lowLatency(), st));
         if (now - lastLogNanos >= 10_000_000_000L) {
             lastLogNanos = now;
             RrLog.info(STATUS + ": " + text);
+            RrLog.info(LATENCY_STATUS + ": " + lat);
         }
     }
 
@@ -592,6 +657,8 @@ public final class FgVkRuntime {
             }
             started = false;
         }
+        latency.detach();
+        debugLine = "off";
         if (dev != null) {
             dev.waitQueueIdle();
         }

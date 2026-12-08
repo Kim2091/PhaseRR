@@ -33,6 +33,7 @@
     "ClientLevelMixin",
     "GlSurfaceFgMixin",
     "MinecraftFgMixin",
+    "DebugScreenEntriesAccessor",
     "GameRendererFgMixin",
     "VulkanGpuSurfaceFgMixin",
     "VulkanDeviceFgMixin",

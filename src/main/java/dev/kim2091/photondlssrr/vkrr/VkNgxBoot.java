@@ -29,6 +29,10 @@ public final class VkNgxBoot {
     private static String fgSkipped;
     private static boolean deviceHookRan;
     private static String deviceSkipped;
+    /** VK_NV_low_latency2 and VK_KHR_present_id, for Reflex with frame generation; optional. */
+    public static final List<String> LOW_LATENCY_EXTENSIONS = List.of("VK_NV_low_latency2", "VK_KHR_present_id");
+    private static boolean lowLatencyAdded;
+    private static String lowLatencyProblem = "the mixin that adds the device extensions did not run";
 
     private VkNgxBoot() {
     }
@@ -103,12 +107,15 @@ public final class VkNgxBoot {
         addedDevice.clear();
         missingDevice.clear();
         RrSettings s = settings();
+        lowLatencyAdded = false;
         if (s == null || !s.enabled()) {
             deviceSkipped = "the mod was disabled";
+            lowLatencyProblem = "the mod was disabled when Minecraft created its Vulkan device; restart the game";
             return List.of();
         }
         if (shim() == null) {
             deviceSkipped = "the shim did not load: " + shimProblem;
+            lowLatencyProblem = "the shim did not load";
             return List.of();
         }
         try {
@@ -135,6 +142,29 @@ public final class VkNgxBoot {
         if (!fg.isEmpty()) {
             RrLog.info("Vulkan backend: frame generation device extensions: " + String.join(", ", fg)
                 + (missingFgDevice.isEmpty() ? "" : "; not supported: " + String.join(", ", missingFgDevice)));
+        }
+        // Reflex (frame generation's low latency): both or neither. A missing one only leaves Reflex off.
+        // Enabling them costs nothing until the shim turns the mode on for its swapchain.
+        lowLatencyAdded = false;
+        List<String> missingLowLatency = new ArrayList<>();
+        for (String ext : LOW_LATENCY_EXTENSIONS) {
+            if (!supported.contains(ext)) {
+                missingLowLatency.add(ext);
+            }
+        }
+        if (missingLowLatency.isEmpty()) {
+            for (String ext : LOW_LATENCY_EXTENSIONS) {
+                if (!addedDevice.contains(ext)) {
+                    addedDevice.add(ext);
+                }
+            }
+            lowLatencyAdded = true;
+            lowLatencyProblem = null;
+            RrLog.info("Vulkan backend: low latency (Reflex) device extensions added: "
+                + String.join(", ", LOW_LATENCY_EXTENSIONS));
+        } else {
+            lowLatencyProblem = "the driver lacks " + String.join(", ", missingLowLatency);
+            RrLog.info("Vulkan backend: no Reflex for frame generation: " + lowLatencyProblem);
         }
         return List.copyOf(addedDevice);
     }
@@ -192,6 +222,16 @@ public final class VkNgxBoot {
             return "the GPU lacks device extensions frame generation needs: " + String.join(", ", missingFgDevice);
         }
         return null;
+    }
+
+    /** Whether Minecraft's device was created with {@link #LOW_LATENCY_EXTENSIONS}. */
+    public static synchronized boolean lowLatencyEnabled() {
+        return lowLatencyAdded;
+    }
+
+    /** Why the device has no low latency extensions, or null. */
+    public static synchronized String lowLatencyProblem() {
+        return lowLatencyProblem;
     }
 
     public static synchronized String describe() {

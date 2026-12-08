@@ -39,6 +39,9 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 public final class FgRuntime {
     private static final FgRuntime INSTANCE = new FgRuntime();
     private static final String STATUS = "Frame generation";
+    private final FgLatency latency = new FgLatency();
+    private int lastGenerated;
+    private volatile String debugLine = "off";
     private static final String INPUTS = "Frame generation inputs";
     private static final int SLOTS = 2;
     private static final int WAIT_MS = 2000;
@@ -194,6 +197,22 @@ public final class FgRuntime {
                 fail("resize failed", t);
             }
         }
+    }
+
+    /**
+     * Minecraft.run, before it polls input for the next frame: the low latency setting's frame cap (the
+     * OpenGL backend has no Reflex).
+     */
+    public void frameStart() {
+        if (!started || failure != null) {
+            return;
+        }
+        latency.frameStart(settings.lowLatency(), latency.capInterval(sdlWindow, vsync, lastGenerated));
+    }
+
+    /** One line for the F3 screen. */
+    public String debugLine() {
+        return debugLine;
     }
 
     /** Minecraft.renderFrame, before anything of the frame: waits for a free image set. */
@@ -363,7 +382,10 @@ public final class FgRuntime {
             }
             glSignalSemaphoreEXT(slot.glDone.gl, new int[0], textures, layouts);
             glFlush();
+            latency.beforeHandOff();
             fg.submit(f);
+            latency.handedOff();
+            lastGenerated = generated;
             slot.handed = imgs;
             frameIndex++;
             slotOpen = false;
@@ -535,6 +557,8 @@ public final class FgRuntime {
                 ctx.timestampPeriodNs(), ctx.timestampValidBits(), win.display(), win.system(), win.logicalWidth(),
                 win.logicalHeight()));
             started = true;
+            latency.attach(n, false, "the OpenGL backend has no Reflex; it runs on the Vulkan backend");
+            lastGenerated = 0;
             inputsLogged = false;
             frameIndex = 0;
             slotOpen = false;
@@ -629,9 +653,14 @@ public final class FgRuntime {
             generated == 0 ? " (passing through: menu, no RR guides or Present only)" : "", (long) st[6],
             (long) st[10], mode, st[7] != 0 ? "child" : "game", maxText(multiFrameMax));
         RrStatus.setQuiet(STATUS, text);
+        String lat = latency.describe(settings.lowLatency(), st, vsync);
+        RrStatus.setQuiet(FgVkRuntime.LATENCY_STATUS, lat);
+        debugLine = String.format(Locale.ROOT, "%s %.0f fps (real %.0f), %s", settings.mode(), st[0], st[1],
+            latency.shortText(settings.lowLatency(), st));
         if (now - lastLogNanos >= 10_000_000_000L) {
             lastLogNanos = now;
             RrLog.info(STATUS + ": " + text);
+            RrLog.info(FgVkRuntime.LATENCY_STATUS + ": " + lat);
         }
     }
 
@@ -675,6 +704,8 @@ public final class FgRuntime {
             }
             started = false;
         }
+        latency.detach();
+        debugLine = "off";
         if (vk != null) {
             vk.waitIdle();
         }

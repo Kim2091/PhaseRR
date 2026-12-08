@@ -10,6 +10,7 @@ import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgDebug;
+import dev.kim2091.photondlssrr.fg.FgLowLatency;
 import dev.kim2091.photondlssrr.fg.FgMode;
 import dev.kim2091.photondlssrr.fg.FgRuntime;
 import dev.kim2091.photondlssrr.fg.FgSettings;
@@ -95,6 +96,8 @@ public final class RrConfig {
         public String debugView = FgDebug.View.OFF.name();
         /** Debug: compare the motion image with the camera matrices once a second. */
         public boolean checkInputs = false;
+        /** FgLowLatency name: Reflex (Vulkan backend) and the vsync frame cap. */
+        public String lowLatency = FgLowLatency.ON.name();
     }
 
     public static RrConfig get() {
@@ -187,6 +190,7 @@ public final class RrConfig {
         FrameGeneration fgc = c.frameGeneration == null ? new FrameGeneration() : c.frameGeneration;
         FgRuntime.get().configure(new FgSettings(FgMode.parse(fgc.mode), Math.max(0, Math.min(2, fgc.swapchainWindow)),
             fgc.uiRecomposition, fgc.invertMotionX, fgc.invertMotionY, fgc.flipClipY, fgc.sendJitter,
-            new FgDebug(fgc.normalizedMotionScale, FgDebug.View.parse(fgc.debugView), fgc.checkInputs)));
+            new FgDebug(fgc.normalizedMotionScale, FgDebug.View.parse(fgc.debugView), fgc.checkInputs),
+            FgLowLatency.parse(fgc.lowLatency)));
     }
 }

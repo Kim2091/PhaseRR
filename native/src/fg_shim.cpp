@@ -16,9 +16,12 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
+#include <shared_mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -43,6 +46,8 @@ namespace {
     constexpr int kStatsWindow = 240;
     constexpr double kDrainSpacing = 0.85;
     constexpr uint64_t kFenceTimeoutNs = 2000000000ull;
+    // How long the sleeper thread waits for the driver's signal of one Reflex sleep.
+    constexpr uint64_t kLatencySignalTimeoutNs = 100000000ull;
 
     std::mutex g_errorMutex;
     std::string g_error;
@@ -190,7 +195,73 @@ namespace {
         FG_VK_FN(vkFreeMemory)
         FG_VK_FN(vkMapMemory)
         FG_VK_FN(vkUnmapMemory)
+        // VK_NV_low_latency2 and the timeline wait; loaded only with FG_START_LOW_LATENCY.
+        FG_VK_FN(vkSetLatencySleepModeNV)
+        FG_VK_FN(vkLatencySleepNV)
+        FG_VK_FN(vkSetLatencyMarkerNV)
+        FG_VK_FN(vkGetLatencyTimingsNV)
+        FG_VK_FN(vkQueueNotifyOutOfBandNV)
+        FG_VK_FN(vkWaitSemaphores)
 #undef FG_VK_FN
+    };
+
+    // Runs the driver's Reflex sleep on a thread of its own, so the render thread waits for it only as
+    // long as a sleep is worth: vkLatencySleepNV (or its signal) now and then holds for several frames.
+    struct LatencySleeper {
+        std::thread thread;
+        std::mutex mutex;
+        std::condition_variable wake;
+        std::condition_variable done;
+        std::function<void()> job;
+        bool busy = false;
+        bool stop = false;
+        // Set while the driver's sleep is in progress: a marker or a timing query would wait for it.
+        std::atomic<bool> sleeping{false};
+
+        // Runs work on the thread and waits for it at most ms; while an earlier sleep still runs, waits
+        // for that one instead.
+        void run(std::function<void()> work, double ms) {
+            std::unique_lock<std::mutex> lock(mutex);
+            if (!busy) {
+                if (!thread.joinable()) {
+                    thread = std::thread([this] {
+                        std::unique_lock<std::mutex> l(mutex);
+                        for (;;) {
+                            wake.wait(l, [this] { return stop || static_cast<bool>(job); });
+                            if (stop) {
+                                return;
+                            }
+                            std::function<void()> current = std::move(job);
+                            job = nullptr;
+                            sleeping.store(true);
+                            l.unlock();
+                            current();
+                            l.lock();
+                            sleeping.store(false);
+                            busy = false;
+                            done.notify_all();
+                        }
+                    });
+                }
+                job = std::move(work);
+                busy = true;
+                wake.notify_one();
+            }
+            done.wait_for(lock, std::chrono::duration<double, std::milli>(ms), [this] { return !busy; });
+        }
+
+        void shutdown() {
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                done.wait(lock, [this] { return !busy; });
+                stop = true;
+                wake.notify_one();
+            }
+            if (thread.joinable()) {
+                thread.join();
+            }
+            stop = false;
+        }
     };
 
     struct Image {
@@ -217,6 +288,26 @@ namespace {
         std::vector<VkImage> swapImages;
         std::vector<VkSemaphore> renderDone;
         bool swapchainStale = false;
+        // Guards the swapchain handle against the render thread's low latency calls: the present thread
+        // (its only writer) takes it exclusively to replace or destroy the swapchain, the low latency
+        // functions take it shared.
+        std::shared_mutex swapchainLock;
+
+        // Low latency (FG_START_LOW_LATENCY): set up when the flag was given and the driver has the entry
+        // points; latencyProblem says why not otherwise.
+        bool lowLatency = false;
+        std::string latencyProblem;
+        std::atomic<int> latencyMode{0};
+        std::atomic<uint32_t> latencyIntervalUs{0};
+        std::atomic<int> latencyApplied{0};
+        VkSemaphore latencySemaphore = VK_NULL_HANDLE;
+        uint64_t latencyValue = 0;
+        LatencySleeper sleeper;
+        double sleptAt = 0.0;
+        double sleepIntervalMs = 0.0;
+        double sleepMsEma = 0.0;
+        std::mutex latencyStatsMutex;
+        double latencyReport[8] = {};
 
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd[kRing] = {};
@@ -285,6 +376,7 @@ namespace {
         double disabled = 0.0;
         double readyMsEma = 0.0;
         double queuedMsEma = 0.0;
+        double presentDelayMsEma = 0.0;
         int lastGenerated = 0;
     };
 
@@ -370,8 +462,26 @@ namespace {
         g->renderDone.clear();
         g->swapImages.clear();
         if (g->swapchain) {
+            std::unique_lock<std::shared_mutex> lock(g->swapchainLock);
             g->vk.vkDestroySwapchainKHR(g->device, g->swapchain, nullptr);
             g->swapchain = VK_NULL_HANDLE;
+        }
+    }
+
+    // Hands the driver the low latency mode for the current swapchain. The caller holds swapchainLock.
+    void applyLatencyMode() {
+        if (!g->lowLatency || !g->swapchain) {
+            return;
+        }
+        const int mode = g->latencyMode.load();
+        VkLatencySleepModeInfoNV info = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+        info.lowLatencyMode = mode != 0 ? VK_TRUE : VK_FALSE;
+        info.lowLatencyBoost = mode == 2 ? VK_TRUE : VK_FALSE;
+        info.minimumIntervalUs = mode != 0 ? g->latencyIntervalUs.load() : 0;
+        if (g->vk.vkSetLatencySleepModeNV(g->device, g->swapchain, &info) == VK_SUCCESS) {
+            g->latencyApplied = mode;
+        } else {
+            g->latencyApplied = 0;
         }
     }
 
@@ -432,6 +542,12 @@ namespace {
 
         VkSwapchainKHR old = g->swapchain;
         VkSwapchainCreateInfoKHR sci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+        // Reflex: the swapchain is made for it; the mode itself is set by applyLatencyMode.
+        VkSwapchainLatencyCreateInfoNV latency = {VK_STRUCTURE_TYPE_SWAPCHAIN_LATENCY_CREATE_INFO_NV};
+        latency.latencyModeEnable = VK_TRUE;
+        if (g->lowLatency) {
+            sci.pNext = &latency;
+        }
         sci.surface = g->surface;
         sci.minImageCount = images;
         sci.imageFormat = chosen.format;
@@ -456,11 +572,18 @@ namespace {
             }
             g->renderDone.clear();
             g->swapImages.clear();
+            std::unique_lock<std::shared_mutex> lock(g->swapchainLock);
             g->vk.vkDestroySwapchainKHR(g->device, old, nullptr);
             g->swapchain = VK_NULL_HANDLE;
         }
         checkVk(r, "vkCreateSwapchainKHR");
-        g->swapchain = created;
+        {
+            std::unique_lock<std::shared_mutex> lock(g->swapchainLock);
+            g->swapchain = created;
+            // A new swapchain starts with the driver's low latency mode off.
+            g->latencyApplied = 0;
+            applyLatencyMode();
+        }
         g->swapFormat = chosen.format;
         g->extent = extent;
         g->presentMode = mode;
@@ -1002,8 +1125,11 @@ namespace {
         }
         present(g->real.image, width, height);
         g->lastRealPresent = nowSeconds();
+        const double presentDelayMs = (g->lastRealPresent - g->currentArrival) * 1000.0;
         std::lock_guard<std::mutex> guard(g->statsMutex);
         g->lastGenerated = static_cast<int>(shown);
+        g->presentDelayMsEma = g->presentDelayMsEma == 0.0 ? presentDelayMs
+            : g->presentDelayMsEma * 0.9 + presentDelayMs * 0.1;
     }
 
     void threadMain() {
@@ -1122,6 +1248,29 @@ namespace {
         FG_D(vkMapMemory);
         FG_D(vkUnmapMemory);
         g->loaded = true;
+        if ((g->info.flags & FG_START_LOW_LATENCY) != 0) {
+            // Optional: a driver without them leaves frame generation running without Reflex.
+            v.vkSetLatencySleepModeNV = reinterpret_cast<PFN_vkSetLatencySleepModeNV>(
+                gdpa(g->device, "vkSetLatencySleepModeNV"));
+            v.vkLatencySleepNV = reinterpret_cast<PFN_vkLatencySleepNV>(gdpa(g->device, "vkLatencySleepNV"));
+            v.vkSetLatencyMarkerNV = reinterpret_cast<PFN_vkSetLatencyMarkerNV>(
+                gdpa(g->device, "vkSetLatencyMarkerNV"));
+            v.vkGetLatencyTimingsNV = reinterpret_cast<PFN_vkGetLatencyTimingsNV>(
+                gdpa(g->device, "vkGetLatencyTimingsNV"));
+            v.vkQueueNotifyOutOfBandNV = reinterpret_cast<PFN_vkQueueNotifyOutOfBandNV>(
+                gdpa(g->device, "vkQueueNotifyOutOfBandNV"));
+            v.vkWaitSemaphores = reinterpret_cast<PFN_vkWaitSemaphores>(gdpa(g->device, "vkWaitSemaphores"));
+            if (!v.vkWaitSemaphores) {
+                v.vkWaitSemaphores = reinterpret_cast<PFN_vkWaitSemaphores>(gdpa(g->device, "vkWaitSemaphoresKHR"));
+            }
+            if (v.vkSetLatencySleepModeNV && v.vkLatencySleepNV && v.vkSetLatencyMarkerNV && v.vkWaitSemaphores) {
+                g->lowLatency = true;
+            } else {
+                g->latencyProblem = "the driver returned no VK_NV_low_latency2 entry points";
+            }
+        } else {
+            g->latencyProblem = "the device was created without VK_NV_low_latency2 and VK_KHR_present_id";
+        }
 #undef FG_I
 #undef FG_D
     }
@@ -1167,7 +1316,12 @@ namespace {
 
     // Frees every Vulkan and window object. The present thread is not running.
     void destroyAll() {
+        g->sleeper.shutdown();
         if (g->device && g->loaded) {
+            if (g->latencySemaphore) {
+                g->vk.vkDestroySemaphore(g->device, g->latencySemaphore, nullptr);
+                g->latencySemaphore = VK_NULL_HANDLE;
+            }
             waitQueueIdle();
             releaseFeature();
             for (Image& img : g->interp) {
@@ -1302,6 +1456,31 @@ RR_API int fg_start(const fg_start_info* info) {
         pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pci.queueFamilyIndex = info->queue_family;
         checkVk(g->vk.vkCreateCommandPool(g->device, &pci, nullptr, &g->pool), "vkCreateCommandPool");
+        if (g->lowLatency) {
+            // The timeline semaphore the driver signals when a Reflex sleep ends.
+            VkSemaphoreTypeCreateInfo type = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+            type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+            type.initialValue = 0;
+            VkSemaphoreCreateInfo semInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            semInfo.pNext = &type;
+            if (g->vk.vkCreateSemaphore(g->device, &semInfo, nullptr, &g->latencySemaphore) != VK_SUCCESS) {
+                g->lowLatency = false;
+                g->latencyProblem = "could not create the timeline semaphore for the Reflex sleep";
+            }
+        }
+        if (g->lowLatency && g->vk.vkQueueNotifyOutOfBandNV) {
+            // The present queue's work (DLSS-G and the presents of real and generated frames) is not the
+            // game's rendering, which Reflex paces. PHASERR_REFLEX_OOB: 0 leaves the queue in band, "render"
+            // marks it as an out-of-band render queue, anything else (the default) as a present queue.
+            const char* oob = std::getenv("PHASERR_REFLEX_OOB");
+            const std::string choice = oob ? oob : "";
+            if (choice != "0") {
+                VkOutOfBandQueueTypeInfoNV type = {VK_STRUCTURE_TYPE_OUT_OF_BAND_QUEUE_TYPE_INFO_NV};
+                type.queueType = choice == "render" ? VK_OUT_OF_BAND_QUEUE_TYPE_RENDER_NV
+                                                    : VK_OUT_OF_BAND_QUEUE_TYPE_PRESENT_NV;
+                g->vk.vkQueueNotifyOutOfBandNV(g->queue, &type);
+            }
+        }
         VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         cai.commandPool = g->pool;
         cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -1459,7 +1638,7 @@ RR_API int fg_stats(double* out, int n) {
     if (g == nullptr || out == nullptr) {
         return 0;
     }
-    double v[13] = {};
+    double v[14] = {};
     {
         std::lock_guard<std::mutex> guard(g->statsMutex);
         const int count = std::min(g->presentCount, kStatsWindow);
@@ -1499,8 +1678,162 @@ RR_API int fg_stats(double* out, int n) {
         v[10] = g->disabled;
         v[11] = g->readyMsEma;
         v[12] = g->queuedMsEma;
+        v[13] = g->presentDelayMsEma;
     }
-    const int count = std::min(n, 13);
+    const int count = std::min(n, 14);
+    for (int i = 0; i < count; ++i) {
+        out[i] = v[i];
+    }
+    return count;
+}
+
+namespace {
+    bool latencyReady(const char* what) {
+        if (g == nullptr) {
+            setError(std::string(what) + ": frame generation is not started");
+            return false;
+        }
+        if (!g->lowLatency) {
+            setError(std::string(what) + ": low latency is unavailable (" + g->latencyProblem + ")");
+            return false;
+        }
+        return true;
+    }
+} // namespace
+
+RR_API int fg_latency_mode(int mode, uint32_t min_interval_us) {
+    if (!latencyReady("fg_latency_mode")) {
+        return 0;
+    }
+    g->latencyMode = std::clamp(mode, 0, 2);
+    g->latencyIntervalUs = min_interval_us;
+    std::shared_lock<std::shared_mutex> lock(g->swapchainLock);
+    applyLatencyMode();
+    return 1;
+}
+
+RR_API int fg_latency_sleep(uint32_t timeout_ms) {
+    if (!latencyReady("fg_latency_sleep") || g->latencyMode.load() == 0) {
+        return 0;
+    }
+    // A sleep is worth at most about a frame: the bound follows the smoothed interval between sleeps (long
+    // frames do not lengthen it much, they are what it is for), and at least the frame cap.
+    const double now = nowSeconds();
+    if (g->sleptAt > 0.0) {
+        const double interval = (now - g->sleptAt) * 1000.0;
+        const double sample = std::min(interval, 2.0 * std::max(g->sleepIntervalMs, 1.0));
+        g->sleepIntervalMs = g->sleepIntervalMs > 0.0 ? g->sleepIntervalMs * 0.9 + sample * 0.1 : interval;
+    }
+    g->sleptAt = now;
+    double bound = std::clamp(g->sleepIntervalMs > 0.0 ? g->sleepIntervalMs : 100.0, 8.0, 100.0);
+    bound = std::max(bound, g->latencyIntervalUs.load() / 1000.0 + 2.0);
+    bound = std::min(bound, static_cast<double>(std::max<uint32_t>(timeout_ms, 1)));
+    const uint64_t value = ++g->latencyValue;
+    State* state = g;
+    g->sleeper.run([state, value] {
+        VkResult r = VK_ERROR_UNKNOWN;
+        {
+            std::shared_lock<std::shared_mutex> lock(state->swapchainLock);
+            if (state->swapchain) {
+                VkLatencySleepInfoNV info = {VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
+                info.signalSemaphore = state->latencySemaphore;
+                info.value = value;
+                r = state->vk.vkLatencySleepNV(state->device, state->swapchain, &info);
+            }
+        }
+        if (r == VK_SUCCESS) {
+            // Bounded: a driver that never signals must not hold the thread.
+            VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+            wait.semaphoreCount = 1;
+            wait.pSemaphores = &state->latencySemaphore;
+            wait.pValues = &value;
+            state->vk.vkWaitSemaphores(state->device, &wait, kLatencySignalTimeoutNs);
+        }
+    }, bound);
+    const double sleptMs = (nowSeconds() - now) * 1000.0;
+    std::lock_guard<std::mutex> guard(g->latencyStatsMutex);
+    g->sleepMsEma = g->sleepMsEma == 0.0 ? sleptMs : g->sleepMsEma * 0.95 + sleptMs * 0.05;
+    return 1;
+}
+
+RR_API int fg_latency_marker(int marker, uint64_t frame_id) {
+    if (!latencyReady("fg_latency_marker") || g->latencyApplied.load() == 0) {
+        return 0;
+    }
+    if (g->sleeper.sleeping.load()) {
+        return 0;
+    }
+    std::shared_lock<std::shared_mutex> lock(g->swapchainLock);
+    if (!g->swapchain) {
+        return 0;
+    }
+    VkSetLatencyMarkerInfoNV info = {VK_STRUCTURE_TYPE_SET_LATENCY_MARKER_INFO_NV};
+    info.presentID = frame_id;
+    info.marker = static_cast<VkLatencyMarkerNV>(marker);
+    g->vk.vkSetLatencyMarkerNV(g->device, g->swapchain, &info);
+    return 1;
+}
+
+RR_API int fg_latency_stats(double* out, int n) {
+    if (out == nullptr || n <= 0) {
+        return 0;
+    }
+    double v[12] = {};
+    if (g != nullptr && g->lowLatency) {
+        v[0] = 1.0;
+        v[1] = g->latencyApplied.load();
+        v[11] = g->latencyMode.load() != 0 ? g->latencyIntervalUs.load() : 0;
+        // Like a marker, the query would wait for a sleep in progress; the last report stands meanwhile.
+        if (g->latencyApplied.load() != 0 && g->vk.vkGetLatencyTimingsNV && !g->sleeper.sleeping.load()) {
+            std::shared_lock<std::shared_mutex> lock(g->swapchainLock);
+            if (g->swapchain) {
+                VkGetLatencyMarkerInfoNV info = {VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV};
+                g->vk.vkGetLatencyTimingsNV(g->device, g->swapchain, &info);
+                std::vector<VkLatencyTimingsFrameReportNV> reports(info.timingCount);
+                for (VkLatencyTimingsFrameReportNV& r : reports) {
+                    r = {VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV};
+                }
+                if (!reports.empty()) {
+                    info.pTimings = reports.data();
+                    g->vk.vkGetLatencyTimingsNV(g->device, g->swapchain, &info);
+                    auto span = [](uint64_t from, uint64_t to) {
+                        return from != 0 && to >= from ? static_cast<double>(to - from) / 1000.0 : 0.0;
+                    };
+                    double sum[7] = {};
+                    uint64_t newest = 0;
+                    int frames = 0;
+                    for (uint32_t i = 0; i < info.timingCount && i < reports.size(); ++i) {
+                        const VkLatencyTimingsFrameReportNV& r = reports[i];
+                        if (r.simStartTimeUs == 0 || r.gpuRenderEndTimeUs == 0) {
+                            continue;
+                        }
+                        ++frames;
+                        sum[0] += span(r.simStartTimeUs, r.gpuRenderEndTimeUs);
+                        sum[1] += span(r.simStartTimeUs, r.simEndTimeUs);
+                        sum[2] += span(r.renderSubmitStartTimeUs, r.renderSubmitEndTimeUs);
+                        sum[3] += span(r.presentStartTimeUs, r.presentEndTimeUs);
+                        sum[4] += span(r.gpuRenderStartTimeUs, r.gpuRenderEndTimeUs);
+                        sum[5] += span(r.inputSampleTimeUs, r.gpuRenderEndTimeUs);
+                        newest = std::max<uint64_t>(newest, r.presentID);
+                    }
+                    if (frames > 0) {
+                        std::lock_guard<std::mutex> guard(g->latencyStatsMutex);
+                        g->latencyReport[0] = frames;
+                        for (int i = 0; i < 6; ++i) {
+                            g->latencyReport[1 + i] = sum[i] / frames;
+                        }
+                        g->latencyReport[7] = static_cast<double>(newest);
+                    }
+                }
+            }
+        }
+        std::lock_guard<std::mutex> guard(g->latencyStatsMutex);
+        v[2] = g->sleepMsEma;
+        for (int i = 0; i < 8; ++i) {
+            v[3 + i] = g->latencyReport[i];
+        }
+    }
+    const int count = std::min(n, 12);
     for (int i = 0; i < count; ++i) {
         out[i] = v[i];
     }
