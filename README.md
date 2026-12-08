@@ -145,10 +145,11 @@ the feature's live status, for example "On - running" or "On - off: the pack has
 setting that is on but not running shows it in game; the tooltip has the whole line.
 
 In the pack: Iris shader menu > Post-Processing > DLSS Ray Reconstruction on, and its Mode and Debug
-View in the submenu. It only works in the Overworld.
+View in the submenu. It runs in the Overworld and the Nether (seen running there in a game log of
+2026-11-21, Vulkan backend); the End is not checked yet.
 
 Every line in Status is also written to `logs/latest.log` with the prefix `[PhaseRR]`. NGX writes
-its own logs to `config\phaserr\ngx-logs\`.
+its own logs to `config/phaserr/ngx-logs/`.
 
 ## Vulkan backend (Iris 1.12)
 
