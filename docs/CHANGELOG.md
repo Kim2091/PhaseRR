@@ -56,6 +56,11 @@ See `docs/FRAME-GENERATION.md`, "Low latency". Not yet run on a GPU.
   mod's own on the OpenGL backend and without the extension.
 - Vulkan backend: the wait for a free image set comes before the input poll, so it no longer ages the
   frame's input (with low latency Off too).
+- Fixed (second test build): turning frame generation off in the config screen crashed in the driver's
+  `vkQueueSubmit2` (a wait on a destroyed semaphore). Teardown now waits until Minecraft has submitted.
+- Experimental, environment only: `PHASERR_REFLEX_IDS=1` ties Minecraft's submissions and the real frame's
+  present to the Reflex frame id; `PHASERR_REFLEX_OOB=0` or `render` changes how the present queue is
+  flagged. The first test showed the Reflex sleep near 0 ms without driver timings.
 - "Frame generation latency" status line and log: input to present (input to hand-off plus hand-off to
   the real frame's present), Reflex's sleep and the driver's report. F3 entry `phaserr:frame_generation`
   (turn on in the debug options screen).

@@ -32,6 +32,7 @@ public final class VkNgxBoot {
     /** VK_NV_low_latency2 and VK_KHR_present_id, for Reflex with frame generation; optional. */
     public static final List<String> LOW_LATENCY_EXTENSIONS = List.of("VK_NV_low_latency2", "VK_KHR_present_id");
     private static boolean lowLatencyAdded;
+    private static boolean presentIdFeature;
     private static String lowLatencyProblem = "the mixin that adds the device extensions did not run";
 
     private VkNgxBoot() {
@@ -227,6 +228,15 @@ public final class VkNgxBoot {
     /** Whether Minecraft's device was created with {@link #LOW_LATENCY_EXTENSIONS}. */
     public static synchronized boolean lowLatencyEnabled() {
         return lowLatencyAdded;
+    }
+
+    /** Whether the presentId feature was enabled on Minecraft's device (PHASERR_REFLEX_IDS=1 only). */
+    public static synchronized boolean presentIdFeature() {
+        return presentIdFeature;
+    }
+
+    public static synchronized void presentIdFeature(boolean enabled) {
+        presentIdFeature = enabled;
     }
 
     /** Why the device has no low latency extensions, or null. */

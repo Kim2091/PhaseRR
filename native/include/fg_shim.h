@@ -46,6 +46,10 @@ enum fg_start_flags {
     // Vulkan 1.2). The swapchain is created for low latency, the present queue is marked out of band, and
     // fg_latency_* drive NVIDIA Reflex on that swapchain.
     FG_START_LOW_LATENCY = 2,
+    // ABI 5, second test build (the first ignores it): with FG_START_LOW_LATENCY, the device also has the
+    // presentId feature. The real frame's present then carries VkPresentIdKHR = the frame id its
+    // PRESENT_START marker gave (generated frames carry none).
+    FG_START_PRESENT_ID = 4,
 };
 
 // fg_latency_marker's markers: the values of VkLatencyMarkerNV.

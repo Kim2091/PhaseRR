@@ -41,6 +41,8 @@ public final class FgNative {
     public static final int START_NATIVE_IMAGES = 1;
     /** The device has VK_NV_low_latency2 and VK_KHR_present_id: Reflex on the shim's swapchain (ABI 5). */
     public static final int START_LOW_LATENCY = 2;
+    /** With START_LOW_LATENCY: the device has the presentId feature; the real frame's present gets its id. */
+    public static final int START_PRESENT_ID = 4;
 
     /** fg_latency_marker_kind in fg_shim.h (VkLatencyMarkerNV). */
     public static final int MARKER_SIMULATION_START = 0;

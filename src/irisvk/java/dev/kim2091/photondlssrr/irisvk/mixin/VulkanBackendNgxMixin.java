@@ -9,8 +9,10 @@ import com.mojang.renderpearl.backend.vulkan.VulkanPhysicalDevice;
 import com.mojang.renderpearl.backend.vulkan.VulkanUtils;
 import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct;
 
 import dev.kim2091.photondlssrr.core.RrLog;
+import dev.kim2091.photondlssrr.fg.FgReflexIds;
 import dev.kim2091.photondlssrr.vkrr.VkNgxBoot;
 
 import java.util.LinkedHashSet;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.lwjgl.vulkan.VkPhysicalDevice;
+import org.lwjgl.vulkan.VkPhysicalDevicePresentIdFeaturesKHR;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -41,11 +44,21 @@ public abstract class VulkanBackendNgxMixin {
                 return enabled;
             }
             Set<VulkanFeature> features = Set.of();
+            VkNgxBoot.presentIdFeature(false);
             try {
-                FeatureSet wanted = new FeatureSet("PhaseRR NGX features", Set.of(), Set.of(
+                Set<VulkanFeature> asked = new LinkedHashSet<>(List.of(
                     new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "bufferDeviceAddress"),
                     new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "descriptorIndexing")));
+                VulkanFeature presentId = null;
+                if (FgReflexIds.ENABLED && extensions.contains("VK_KHR_present_id")) {
+                    // Experimental Reflex frame ids: VkPresentIdKHR on the real frame's present needs it.
+                    presentId = new VulkanFeature(new VulkanPNextStruct(VkPhysicalDevicePresentIdFeaturesKHR.class),
+                        "presentId");
+                    asked.add(presentId);
+                }
+                FeatureSet wanted = new FeatureSet("PhaseRR NGX features", Set.of(), asked);
                 features = wanted.supportedFeatures(pd);
+                VkNgxBoot.presentIdFeature(presentId != null && features.contains(presentId));
             } catch (Throwable t) {
                 RrLog.warn("Vulkan backend: could not ask for NGX's Vulkan 1.2 features (" + t + "); adding the "
                     + "extensions only");

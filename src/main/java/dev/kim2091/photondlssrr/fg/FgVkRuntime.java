@@ -79,6 +79,14 @@ public final class FgVkRuntime {
     private boolean restart;
     private String failure;
     private boolean teardownPending;
+    /**
+     * A wait on a slot's vkDone sits in Minecraft's current, not yet submitted submission (openSlot). Until
+     * that submission goes out (afterSubmit), nothing of frame generation may be destroyed: the submission
+     * would name a destroyed semaphore (0.9.0-reflex d48a893 crashed in the driver's vkQueueSubmit2 that way
+     * when frame generation was turned off in the config screen: the slot was opened before the input poll,
+     * the config saved during the tick, and beginFrame stopped before the submit).
+     */
+    private boolean waitQueued;
     private int multiFrameMax;
 
     private long sdlWindow;
@@ -206,6 +214,13 @@ public final class FgVkRuntime {
      */
     public void beginFrame(Encoder encoder) {
         try {
+            if (waitQueued && (teardownPending || restart || (started && !wanted()))) {
+                // Stop after this frame's submission: Minecraft acquires and presents this frame itself
+                // (skipAcquire is false while teardownPending), the mod's passes skip it, and the queued wait
+                // on vkDone, already signalled by the present thread, goes out with the submit.
+                teardownPending = true;
+                return;
+            }
             if (teardownPending) {
                 teardownPending = false;
                 stop();
@@ -238,6 +253,7 @@ public final class FgVkRuntime {
         int r = fg.beginSlot(s, WAIT_MS);
         if (r == 1) {
             encoder.waitSemaphore(slots[s].vkDone, ALL_COMMANDS_2);
+            waitQueued = true;
         }
         slotOpen = true;
         acquireSkipped = false;
@@ -374,6 +390,8 @@ public final class FgVkRuntime {
      * submitted, so the present thread may wait on it.
      */
     public void afterSubmit() {
+        // Minecraft's submission, with any wait openSlot queued into it, has gone out.
+        waitQueued = false;
         if (!pendingSubmit) {
             return;
         }
@@ -547,12 +565,15 @@ public final class FgVkRuntime {
             }
             // Reflex needs the shim's low latency functions and a device made with VK_NV_low_latency2.
             boolean lowLatency = fg.hasLatency() && VkNgxBoot.lowLatencyEnabled();
+            // Experimental (PHASERR_REFLEX_IDS=1): the real frame's present carries the Reflex frame id.
+            boolean presentIds = lowLatency && FgReflexIds.ENABLED && VkNgxBoot.presentIdFeature();
             // The game window holds Minecraft's own swapchain, so the mod's always goes on a child surface.
             fg.start(new FgNative.StartInfo(dev.instance().address(), dev.physicalDevice().address(),
                 dev.device().address(), dev.vkGetInstanceProcAddr(), dev.vkGetDeviceProcAddr(), win.window(),
                 FgVkQueue.family(), FgVkQueue.index(), surfaceWidth, surfaceHeight, vsync, WINDOW_CHILD,
                 dev.timestampPeriodNs(), dev.timestampValidBits(), win.display(), win.system(), win.logicalWidth(),
-                win.logicalHeight(), FgNative.START_NATIVE_IMAGES | (lowLatency ? FgNative.START_LOW_LATENCY : 0)));
+                win.logicalHeight(), FgNative.START_NATIVE_IMAGES | (lowLatency ? FgNative.START_LOW_LATENCY : 0)
+                | (presentIds ? FgNative.START_PRESENT_ID : 0)));
             started = true;
             frameIndex = 0;
             slotOpen = false;
@@ -572,7 +593,8 @@ public final class FgVkRuntime {
                 + surfaceWidth + "x" + surfaceHeight + " on a child surface, present queue " + FgVkQueue.index()
                 + " of family " + FgVkQueue.family() + (note.isEmpty() ? "" : " (" + note + ")") + "; Reflex "
                 + (reflex ? "available" : "unavailable: " + reflexProblem) + ", low latency setting "
-                + settings().lowLatency());
+                + settings().lowLatency() + (FgReflexIds.ENABLED ? ", PHASERR_REFLEX_IDS: submissions tagged, present "
+                + "ids " + (presentIds ? "on" : "off (no presentId feature)") : ""));
             RrStatus.set(STATUS, "started (Vulkan backend)" + (note.isEmpty() ? "" : " (" + note + ")"));
             FgNotice.running();
             return true;
@@ -642,6 +664,9 @@ public final class FgVkRuntime {
 
     /** Stops the present thread and frees everything; Minecraft presents again from the next frame. */
     private void stop() {
+        // The render thread's Reflex calls end first; the shim then stops its sleep thread before the present
+        // thread's swapchain goes (fg_stop's destroyAll).
+        latency.detach();
         if (started) {
             try {
                 if (!fg.flush(WAIT_MS)) {
@@ -657,7 +682,6 @@ public final class FgVkRuntime {
             }
             started = false;
         }
-        latency.detach();
         debugLine = "off";
         if (dev != null) {
             dev.waitQueueIdle();
@@ -700,7 +724,9 @@ public final class FgVkRuntime {
     /** Minecraft is destroying its Vulkan device: stops the present thread and frees everything now. */
     public void shutdown() {
         try {
+            // Minecraft destroys its device: its pending submission is never submitted.
             teardownPending = false;
+            waitQueued = false;
             stop();
         } catch (Throwable t) {
             RrLog.warn("Frame generation shutdown failed: " + t);

@@ -531,6 +531,33 @@ the RTX 5080: `VK_NV_low_latency2` revision 3, `VK_KHR_present_id`, `VK_KHR_pres
   name; turn it on in the debug options screen, F3 + F6) shows mode, presented and real fps, input to
   present and whether Reflex or the cap runs.
 
+### First test (d48a893) and the follow-up
+
+- Crash when frame generation was turned off in the config screen (Vulkan, 2x, low latency On): SIGSEGV
+  at address 0 in the driver (`libnvidia-glcore.so.620.85.02`) inside Minecraft's own `vkQueueSubmit2`
+  (`VulkanQueue$Submission.close` from `VulkanCommandEncoder.submit` in `renderFrame`), right after the
+  log's "Frame generation: off (config)". Cause: that build moved the image-set wait to `Minecraft.run`,
+  before the input poll, so the wait on the slot's `vkDone` was queued into Minecraft's pending
+  submission before the tick; the config screen saved during the tick, and `beginFrame` then stopped
+  frame generation and destroyed `vkDone` before Minecraft submitted the wait on it. Not Reflex itself:
+  nothing of the mod's was chained into Minecraft's submit in that build. Fix: while such a wait is queued
+  (`waitQueued`, cleared after `CommandEncoder.submit`), a stop, restart or failure teardown is put off by
+  one frame (`teardownPending`; Minecraft presents that frame itself) and runs at the next frame's start.
+  `stop()` now ends the render thread's Reflex calls first; the shim already stops its sleep thread
+  before it destroys the swapchain.
+- The sleep did nothing: GPU-bound at 10 to 24 real fps the status line showed "sleep 0.1 to 0.2 ms" and
+  "no driver timings yet". The driver never completed a frame report, so it had nothing to pace by. That
+  build tied neither Minecraft's GPU work nor any present to the frame ids of the markers (no
+  `VkLatencySubmissionPresentIdNV`, no `VkPresentIdKHR`), and the only presents came from a queue marked
+  out of band. Two experiments, both without a rebuild, none on by default:
+  - `PHASERR_REFLEX_OOB=0` (present queue in band) or `=render`.
+  - `PHASERR_REFLEX_IDS=1`: the device also gets the `presentId` feature; each of Minecraft's
+    `vkQueueSubmit2` of a marked frame carries `VkLatencySubmissionPresentIdNV` with the frame's id
+    (`VulkanQueueSubmissionFgMixin`); the real frame's present carries `VkPresentIdKHR` with the same id
+    (`FG_START_PRESENT_ID`, generated frames carry none). The start-up log line says which parts are on.
+  Try `PHASERR_REFLEX_IDS=1` first, then add `PHASERR_REFLEX_OOB=0`. Success shows as driver timings on the
+  "Frame generation latency" line and a sleep of several ms when the GPU is the bottleneck.
+
 ### Open questions (GPU test)
 
 - Whether the driver's sleep paces Minecraft's graphics queue when the swapchain's presents come from

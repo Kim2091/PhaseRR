@@ -34,6 +34,7 @@
     "GlSurfaceFgMixin",
     "MinecraftFgMixin",
     "DebugScreenEntriesAccessor",
+    "VulkanQueueSubmissionFgMixin",
     "GameRendererFgMixin",
     "VulkanGpuSurfaceFgMixin",
     "VulkanDeviceFgMixin",

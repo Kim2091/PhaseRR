@@ -345,6 +345,13 @@ namespace {
         std::condition_variable cv;
         std::deque<fg_frame> pending;
         std::deque<double> arrivals;
+        // FG_START_PRESENT_ID: the Reflex frame id of each queued frame (from its PRESENT_START marker, 0 when
+        // unmarked); the real frame's present carries it as its VkPresentIdKHR.
+        std::deque<uint64_t> presentIds;
+        uint64_t currentPresentId = 0;
+        uint64_t lastPresentId = 0;
+        bool presentIdEnabled = false;
+        std::atomic<uint64_t> handOffId{0};
         double currentArrival = 0.0;
         std::atomic<int> pendingCount{0};
         std::atomic<double> pendingSince{0.0};
@@ -580,8 +587,9 @@ namespace {
         {
             std::unique_lock<std::shared_mutex> lock(g->swapchainLock);
             g->swapchain = created;
-            // A new swapchain starts with the driver's low latency mode off.
+            // A new swapchain starts with the driver's low latency mode off and counts present ids anew.
             g->latencyApplied = 0;
+            g->lastPresentId = 0;
             applyLatencyMode();
         }
         g->swapFormat = chosen.format;
@@ -773,7 +781,7 @@ namespace {
 
     // Copies one image into the next swapchain image and presents it. Skips the frame when the swapchain
     // is out of date or the window has no area.
-    void present(VkImage source, uint32_t width, uint32_t height) {
+    void present(VkImage source, uint32_t width, uint32_t height, uint64_t presentId = 0) {
         if (g->resizeRequested.exchange(false)) {
             g->vsync = g->wantVsync.load();
             g->swapchainStale = true;
@@ -830,6 +838,15 @@ namespace {
         pi.swapchainCount = 1;
         pi.pSwapchains = &g->swapchain;
         pi.pImageIndices = &index;
+        // The real frame's present carries its Reflex frame id, so the driver can match it with the markers.
+        // Ids must grow per swapchain; 0 means none.
+        VkPresentIdKHR ids = {VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
+        if (g->presentIdEnabled && presentId > g->lastPresentId) {
+            ids.swapchainCount = 1;
+            ids.pPresentIds = &presentId;
+            pi.pNext = &ids;
+            g->lastPresentId = presentId;
+        }
         r = g->vk.vkQueuePresentKHR(g->queue, &pi);
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
             g->swapchainStale = true;
@@ -1123,7 +1140,7 @@ namespace {
         if (shown > 0) {
             waitUntil(base + step * (shown + 1), interval);
         }
-        present(g->real.image, width, height);
+        present(g->real.image, width, height, g->currentPresentId);
         g->lastRealPresent = nowSeconds();
         const double presentDelayMs = (g->lastRealPresent - g->currentArrival) * 1000.0;
         std::lock_guard<std::mutex> guard(g->statsMutex);
@@ -1150,6 +1167,10 @@ namespace {
                     g->queuedMsEma = g->queuedMsEma == 0.0 ? queuedMs : g->queuedMsEma * 0.95 + queuedMs * 0.05;
                 }
                 g->arrivals.pop_front();
+                g->currentPresentId = g->presentIds.empty() ? 0 : g->presentIds.front();
+                if (!g->presentIds.empty()) {
+                    g->presentIds.pop_front();
+                }
                 if (!g->arrivals.empty()) {
                     g->pendingSince.store(g->arrivals.front());
                 }
@@ -1170,6 +1191,7 @@ namespace {
                 if (g->failed) {
                     g->pending.clear();
                     g->arrivals.clear();
+                    g->presentIds.clear();
                     g->pendingCount.store(0);
                 }
             }
@@ -1448,6 +1470,7 @@ RR_API int fg_start(const fg_start_info* info) {
         loadVulkan();
         g->vk.vkGetPhysicalDeviceMemoryProperties(g->physicalDevice, &g->memory);
         g->vk.vkGetDeviceQueue(g->device, info->queue_family, info->queue_index, &g->queue);
+        g->presentIdEnabled = g->lowLatency && (info->flags & FG_START_PRESENT_ID) != 0;
         if (!g->queue) {
             fail("no Vulkan queue " + std::to_string(info->queue_index) + " in family "
                  + std::to_string(info->queue_family));
@@ -1599,6 +1622,7 @@ RR_API int fg_submit(const fg_frame* frame) {
         }
         g->pending.push_back(*frame);
         g->arrivals.push_back(now);
+        g->presentIds.push_back(g->handOffId.exchange(0));
         g->pendingCount.store(static_cast<int>(g->pending.size()));
     }
     g->cv.notify_all();
@@ -1757,7 +1781,14 @@ RR_API int fg_latency_sleep(uint32_t timeout_ms) {
 }
 
 RR_API int fg_latency_marker(int marker, uint64_t frame_id) {
-    if (!latencyReady("fg_latency_marker") || g->latencyApplied.load() == 0) {
+    if (!latencyReady("fg_latency_marker")) {
+        return 0;
+    }
+    if (marker == FG_LATENCY_PRESENT_START) {
+        // The frame fg_submit hands over next; its real frame's present gets this id (FG_START_PRESENT_ID).
+        g->handOffId = frame_id;
+    }
+    if (g->latencyApplied.load() == 0) {
         return 0;
     }
     if (g->sleeper.sleeping.load()) {

@@ -58,6 +58,7 @@ final class FgLatency {
 
     /** Frame generation stopped. */
     void detach() {
+        FgReflexIds.set(0);
         fg = null;
         reflex = false;
         reflexProblem = "frame generation is not running";
@@ -76,6 +77,7 @@ final class FgLatency {
      */
     void frameStart(FgLowLatency mode, int capIntervalUsNow) {
         frameMarked = false;
+        FgReflexIds.set(0);
         if (fg == null) {
             return;
         }
@@ -99,6 +101,7 @@ final class FgLatency {
             fg.latencyMarker(FgNative.MARKER_SIMULATION_START, frameId);
             fg.latencyMarker(FgNative.MARKER_INPUT_SAMPLE, frameId);
             frameMarked = true;
+            FgReflexIds.set(frameId);
         } else if (interval > 0) {
             capSleep(interval * 1000L);
         }
@@ -121,6 +124,7 @@ final class FgLatency {
 
     void handedOff() {
         marker(FgNative.MARKER_PRESENT_END);
+        FgReflexIds.set(0);
         if (inputOpen) {
             inputOpen = false;
             double ms = (System.nanoTime() - inputNanos) / 1.0e6;
