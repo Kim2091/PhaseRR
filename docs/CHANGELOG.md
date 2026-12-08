@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- RR preset choice: General > RR preset (`rrPreset` in `config/phaserr.json`) picks the Ray
+  Reconstruction render preset: Default, D, E or F, the presets NGX SDK 310.9.16 lists for Ray
+  Reconstruction. Default stays the default, so existing configs keep their behaviour. Both backends pass
+  it at feature creation, and changing it re-creates the feature on the next frame. If NGX will not create
+  the feature with the chosen preset, the mod falls back to Default once and says so in the log and in
+  Status. The new "RR preset" status line, and the "RR feature" line, show the preset in use. The shim is
+  unchanged.
+- Harness: a real-frame run with preset E, and a fix for a duplicate variable in `VulkanHarness` that
+  stopped the harness source set compiling.
+
 ## 0.9.0
 
 - Linux support, for DLSS Ray Reconstruction and DLSS Frame Generation. The shim builds on Linux as
