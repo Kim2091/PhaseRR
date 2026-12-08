@@ -20,6 +20,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.lwjgl.system.MemoryUtil;
 
@@ -31,6 +33,8 @@ import org.lwjgl.system.MemoryUtil;
  * without an error and, for generating modes, generated frames were presented.
  */
 final class FrameGenTest {
+    private static final Pattern MAX = Pattern.compile("MultiFrameCountMax=(\\d+)");
+
     record Result(boolean pass, String summary) {
     }
 
@@ -141,14 +145,19 @@ final class FrameGenTest {
             double wallMs = (System.nanoTime() - t0) / 1.0e6 / frames;
             boolean generating = mode.generated > 0;
             boolean ran = presentedByMod == frames && !status.startsWith("FAIL");
-            boolean generated = !generating || status.contains(mode.generated + " generated per real frame")
-                || status.matches(".*\\b[1-3] generated per real frame.*");
-            boolean pass = ran && generated && glError == GL_NO_ERROR;
+            // The multi-frame query: NGX must report MultiFrameCountMax, and the mode must run with
+            // min(mode, max) generated frames (the shim caps it at 3).
+            Matcher m = MAX.matcher(support);
+            int queriedMax = m.find() ? Integer.parseInt(m.group(1)) : -1;
+            int expected = Math.min(mode.generated, Math.min(3, Math.max(1, queriedMax)));
+            boolean query = !generating || queriedMax >= 0;
+            boolean generated = !generating || status.contains(expected + " generated per real frame");
+            boolean pass = ran && query && generated && glError == GL_NO_ERROR;
             String summary = String.format(Locale.ROOT,
-                "%s: %s, %dx%d (render %dx%d), %d frames, %d presented by the mod, wall %.2f ms/frame, GL error %s; "
-                    + "last status: %s; support: %s",
+                "%s: %s, %dx%d (render %dx%d), %d frames, %d presented by the mod, wall %.2f ms/frame, GL error %s, "
+                    + "MultiFrameCountMax %d, expected %d generated per real frame; last status: %s; support: %s",
                 pass ? "PASS" : "FAIL", mode, outW, outH, renderW, renderH, frames, presentedByMod, wallMs,
-                GlInterop.errorName(glError), status, support);
+                GlInterop.errorName(glError), queriedMax, generating ? expected : 0, status, support);
             RrStatus.set(label, summary);
             return new Result(pass, summary);
         } catch (Throwable t) {
