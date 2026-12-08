@@ -281,6 +281,128 @@ Frame Generation page of the config screen (all need a mode other than Off, in a
 - NGX's own overlay: `__NGX_SHOW_INDICATOR=1` in the environment makes the development library print
   its version, the output and motion sizes and whether HUD-less and UI arrived.
 
+## Vulkan backend (Iris 1.12)
+
+Status: built, not run on a GPU yet. Code: `fg/FgVkRuntime`, `fg/FgVkPasses`, `fg/FgVkQueue`,
+`fg/FgNotice`, the Vulkan branches of `fg/FgHooks`; mixins `MinecraftFgMixin` (shared with OpenGL),
+`VulkanGpuSurfaceFgMixin`, `VulkanDeviceFgMixin` and (Iris 1.12 config) `VulkanBackendFgQueueMixin`; one
+call in `irisvk/VkIrisHook` after DLSS-RR. The shim's present thread, pacing, MFG and DLSS-G evaluation are
+the OpenGL path's, unchanged.
+
+### How Minecraft 26.3 presents on Vulkan
+
+Read from the 26.3 jar with `javap -c`:
+
+- `VulkanBackend.createDevice` creates one queue in the graphics family (graphics + compute, checked with
+  `SDL_Vulkan_GetPresentationSupport`), plus the compute and transfer queues, which on NVIDIA land in other
+  families (`VulkanPhysicalDevice.queueFamilyCreateInfoMap()`: family to queue count, priorities 0).
+- `VulkanGpuSurface` makes its `VkSurfaceKHR` with `SDL_Vulkan_CreateSurface` on the game window and
+  presents from the graphics queue. Its swapchain format is `R8G8B8A8_UNORM` or `B8G8R8A8_UNORM` in sRGB
+  non-linear colour space, like the shim's.
+- `Minecraft.renderFrame`: `configure` when needed, `acquireNextTexture`, the frame,
+  `GameRenderer.render` (GUI last), then `blitFromTexture` and `present` only if `isAcquired()`, with
+  `CommandEncoder.submit` between them. The blit records a transient command buffer that waits on the
+  acquire semaphore and signals the present semaphore through `VulkanCommandEncoder.waitSemaphore`,
+  `execute` and `signalSemaphore`; `submit` turns the encoder's stages into one `vkQueueSubmit2`.
+- The blit flips Y (destination rows `h..0`): Minecraft's Vulkan render targets keep OpenGL's row order.
+  The main colour target rests in `VK_IMAGE_LAYOUT_GENERAL`.
+
+### Design choices
+
+1. Whose swapchain presents: the shim's own (option a). Presenting the generated frames into Minecraft's
+   swapchain (option b) would need the present thread to share a swapchain that Minecraft acquires,
+   recreates in `configure` and destroys from the render thread, with no lock; and pacing inside
+   Minecraft's present path would hold the render thread, which is exactly what frame generation must not
+   do. Option a reuses the present thread, pacing and window code as they are. While frame generation
+   runs, a mixin skips `GpuSurface.acquireNextTexture`; Minecraft's own `isAcquired()` checks then skip its
+   blit and present, so its swapchain stays idle (never acquired, never presented) under the mod's.
+2. Two swapchains on one window: not used. The game window already holds Minecraft's swapchain; a second
+   surface on the same native window is refused by WSI (`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`) or, on
+   Wayland, is the protocol error the OpenGL path already avoids. So on the Vulkan backend the swapchain
+   always goes on the child surface: a desynchronised Wayland subsurface, an X11 child window, a Win32
+   child window (`fg_window_mode` CHILD whatever "Swapchain window" says). The child takes no input.
+3. Device and queue: everything is on Minecraft's own `VkDevice`, where NGX already runs DLSS-RR. A
+   `VkQueue` must not be used from two threads, and Minecraft's graphics queue is the render thread's, so
+   `VulkanBackendFgQueueMixin` asks `vkCreateDevice` for one more queue in the graphics family (index =
+   Minecraft's count there; NVIDIA's family has 16). It is added whenever the mod is enabled, so frame
+   generation can be switched on without a restart; when the family is full or the mod was off at start-up,
+   the Status line says so. The images stay in that family, so there is no external memory and no queue
+   family transfer: `fg_start_info.flags = FG_START_NATIVE_IMAGES` (ABI 3) makes the present thread's
+   barriers plain barriers instead of acquires from and releases to `VK_QUEUE_FAMILY_EXTERNAL`.
+4. Extensions: `VkNgxBoot` adds frame generation's list (`fg_instance_extensions`,
+   `fg_device_extensions`: DLSS-G's NGX requirements, the WSI surface extensions, `VK_KHR_swapchain`) to
+   what it already adds for DLSS-RR. A missing device extension keeps frame generation off, never RR; a
+   missing instance surface extension is only logged (only the one of the window system in use matters).
+5. Inputs: the same as the OpenGL path's, built on the GPU in Minecraft's command buffers:
+   - depth and motion: right after DLSS-RR in Iris's composite hook (`VkIrisHook`), a compute pass reads
+     the pack's SSBO 9 (plane 0 motion, plane 1 linear depth) and writes the upright depth (r32f storage
+     image) and motion (a storage buffer, then `vkCmdCopyBufferToImage` into an RG16F image; an rg16f
+     storage image would need `shaderStorageImageExtendedFormats`, which Minecraft does not enable). The
+     conversion and signs are the OpenGL path's (`FgVkPasses.GUIDES` is `FgGl.GUIDES` for Vulkan GLSL).
+   - HUD-less colour: before `GuiRenderer.render`, an upright blit of the main target, through a
+     transient command buffer handed to Minecraft's encoder.
+   - final colour and UI: just before `CommandEncoder.submit`, an upright blit of the main target and the UI
+     pass (`colour where it differs from the HUD-less colour, alpha 1`).
+   - matrices, jitter, reset, camera: `FgMatrices` and the same rules as the OpenGL path, from Iris's
+     captured camera (`Iris112Parts.cameraView`).
+   The shaders are GLSL compiled at run time with shaderc (Minecraft's Vulkan backend ships and loads it
+   for its own shaders); they use only the `Shader` capability.
+6. Synchronisation: at the start of the frame (`renderFrame` HEAD) the render thread waits on the CPU for
+   a free slot (`fg_begin_slot`), and when the present thread signalled the slot's `vkDone`, the frame's
+   submission waits on it (`VulkanCommandEncoder.waitSemaphore`, all commands). The frame's last command
+   buffer signals the slot's `renderDone` (the `gl_done` of `fg_frame`). The frame goes to the present
+   thread with `fg_submit` only after `CommandEncoder.submit`, so its binary-semaphore wait always has
+   its signal submitted first.
+7. Pacing and MFG: the present thread's, unchanged (see "Design" above).
+8. Errors: any failure turns frame generation off; its objects are freed at the start of the next frame
+   (commands of the current frame that Minecraft has not submitted may still name them), and Minecraft
+   presents again from that frame. `VulkanDeviceFgMixin` stops the present thread before Minecraft
+   destroys its device at exit.
+
+```
+render thread (Minecraft's encoder, graphics queue)    present thread (shim, extra graphics-family queue)
+renderFrame HEAD: fg_begin_slot, wait vkDone(s)
+skip acquireNextTexture (no blit, no present)
+VkIrisHook after RR: SSBO 9 -> depth, motion (s)
+before GuiRenderer.render: colour -> hudless (s)
+before submit: colour -> colour (s), UI pass,
+  signal renderDone(s)
+after submit: fg_submit                        --->   wait renderDone, NGX DLSS-G x m, present on the
+                                                      child surface, signal vkDone
+```
+
+### When it cannot run
+
+The reason is on the "Frame generation" Status line, and now also shown once in game (`FgNotice`, both
+backends): a toast and a chat line "[PhaseRR] Frame generation is on but not running: <reason>". A failure
+shows at once; the normal wait for the first DLSS-RR frame shows only when it lasts 15 s of game frames
+(for example a shaderpack without DLSS-RR). Saving the config shows the same reason again if it persists.
+
+### Open questions (to reconcile with the OpenGL input work)
+
+The Vulkan path builds its inputs to the OpenGL path's conventions, so a change to those (motion scale and
+subrects, depth, matrices, HUD-less colour, reset) has to be mirrored in `FgVkPasses`/`FgVkRuntime.endFrame`:
+
+- Iris 1.12 on Vulkan: whether `CapturedRenderingState`'s `gbufferProjection` is the OpenGL-style matrix
+  (depth -1..1) the depth conversion assumes (`projZ`, `projW` = elements 10 and 14), or already Vulkan's.
+- Whether SSBO 9 rows are in the render targets' (OpenGL) order on Vulkan, as DLSS-RR's direct copies
+  imply, so the row flip and the motion Y sign match the OpenGL path's.
+- The debug toggles (motion X/Y, clip Y, jitter) apply to both backends.
+
+### GPU test plan
+
+Logs to check: `Vulkan backend: added queue 1 of family 0 ... for frame generation's present thread`,
+`frame generation device extensions: ...`, `Frame generation started on the Vulkan backend ...`, the
+"Frame generation" Status line, and no `VUID` lines with the validation layer on.
+
+1. Present only: the picture must match Off (orientation, colour, no flicker); resize, fullscreen,
+   minimise; vsync on and off.
+2. 2x, 3x, 4x: presented rate, HUD stability, camera turns, menus opening and closing.
+3. Wayland and X11 (`SDL_VIDEO_DRIVER=x11`), on both window systems toggling frame generation off and on
+   again in a world.
+4. Failure notice: frame generation on with a pack without DLSS-RR (notice after 15 s), and with
+   `libnvidia-ngx-dlssg.so.*` moved away (notice at once).
+
 ## Milestones
 
 All three are built and pass the offline harness (`gradlew runHarness`, `FrameGenTest`), which drives the
@@ -328,6 +450,7 @@ game:
 
 ## Risks
 
+- The Vulkan backend's path (section above) is built but not run on a GPU.
 - Never run in Minecraft yet. The hooks (`GlSurface.configure`, `blitFromTexture`, `present`,
   `Minecraft.renderFrame`, `GameRenderer.render` before `GuiRenderer.render`) were read from the 26.3 jar
   with `javap`; if the swap hook does not apply, frame generation stops itself with a status line.

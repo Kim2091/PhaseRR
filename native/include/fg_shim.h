@@ -10,6 +10,8 @@
 
 #include "rr_shim.h"
 
+// 3: fg_start_info.reserved became flags (FG_START_NATIVE_IMAGES, for Minecraft's Vulkan backend). Same layout
+// as 2; a caller that passes flags 0 gets the ABI 2 behaviour.
 #define FG_SHIM_ABI_VERSION 3
 
 // Which window the swapchain is created on.
@@ -24,6 +26,14 @@ enum fg_window_system {
     FG_WINDOW_SYSTEM_WIN32 = 0,    // window: HWND
     FG_WINDOW_SYSTEM_X11 = 1,      // window: X11 window id (the shim opens its own xcb connection)
     FG_WINDOW_SYSTEM_WAYLAND = 2,  // window: wl_surface*, display: wl_display*
+};
+
+// fg_start_info.flags.
+enum fg_start_flags {
+    // The frame's images belong to the device's own queue family (queue_family), not to an external API:
+    // they are not acquired from or released to VK_QUEUE_FAMILY_EXTERNAL. Minecraft's Vulkan backend, where
+    // the mod's images live on Minecraft's device and gl_done is signalled by Minecraft's own submission.
+    FG_START_NATIVE_IMAGES = 1,
 };
 
 typedef struct fg_start_info {
@@ -45,11 +55,12 @@ typedef struct fg_start_info {
     int32_t window_system;        // fg_window_system
     uint32_t logical_width;       // window size in logical units (differs from width with HiDPI scaling)
     uint32_t logical_height;
-    uint32_t reserved;
+    uint32_t flags;               // fg_start_flags (ABI 3; was reserved, 0)
 } fg_start_info;
 
 // One real frame. Images are in SHADER_READ_ONLY_OPTIMAL, owned by the external queue family (GL) until
-// gl_done signals; the present thread hands them back with vk_done.
+// gl_done signals; the present thread hands them back with vk_done. With FG_START_NATIVE_IMAGES they belong
+// to fg_start_info.queue_family throughout, and gl_done is signalled by the caller's own Vulkan submission.
 typedef struct fg_frame {
     rr_image color;               // final frame with the GUI, swapchain size, R8G8B8A8_UNORM
     rr_image hudless;             // view 0: none

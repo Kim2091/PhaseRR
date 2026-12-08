@@ -3,6 +3,7 @@ package dev.kim2091.photondlssrr.vkrr;
 import dev.kim2091.photondlssrr.config.RrConfig;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrSettings;
+import dev.kim2091.photondlssrr.fg.FgNative;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
@@ -23,6 +24,9 @@ public final class VkNgxBoot {
     private static final List<String> missingInstance = new ArrayList<>();
     private static final List<String> addedDevice = new ArrayList<>();
     private static final List<String> missingDevice = new ArrayList<>();
+    private static final List<String> missingFgInstance = new ArrayList<>();
+    private static final List<String> missingFgDevice = new ArrayList<>();
+    private static String fgSkipped;
     private static boolean deviceHookRan;
     private static String deviceSkipped;
 
@@ -76,6 +80,19 @@ public final class VkNgxBoot {
         RrLog.info("Vulkan backend: NGX instance extensions added to Minecraft's instance: "
             + (addedInstance.isEmpty() ? "none" : String.join(", ", addedInstance))
             + (missingInstance.isEmpty() ? "" : "; not supported: " + String.join(", ", missingInstance)));
+        missingFgInstance.clear();
+        List<String> fg = fgExtensions(n -> n.instanceExtensions());
+        for (String ext : fg) {
+            if (!supported.contains(ext)) {
+                missingFgInstance.add(ext);
+            } else if (!addedInstance.contains(ext)) {
+                addedInstance.add(ext);
+            }
+        }
+        if (!fg.isEmpty()) {
+            RrLog.info("Vulkan backend: frame generation instance extensions: " + String.join(", ", fg)
+                + (missingFgInstance.isEmpty() ? "" : "; not supported: " + String.join(", ", missingFgInstance)));
+        }
         return List.copyOf(addedInstance);
     }
 
@@ -104,6 +121,21 @@ public final class VkNgxBoot {
         RrLog.info("Vulkan backend: NGX device extensions added to Minecraft's device: "
             + (addedDevice.isEmpty() ? "none" : String.join(", ", addedDevice))
             + (missingDevice.isEmpty() ? "" : "; not supported: " + String.join(", ", missingDevice)));
+        // Frame generation's (DLSS-G's NGX list plus VK_KHR_swapchain). A missing one only keeps frame
+        // generation off, never RR.
+        missingFgDevice.clear();
+        List<String> fg = fgExtensions(n -> n.deviceExtensions(instance, physicalDevice));
+        for (String ext : fg) {
+            if (!supported.contains(ext)) {
+                missingFgDevice.add(ext);
+            } else if (!addedDevice.contains(ext)) {
+                addedDevice.add(ext);
+            }
+        }
+        if (!fg.isEmpty()) {
+            RrLog.info("Vulkan backend: frame generation device extensions: " + String.join(", ", fg)
+                + (missingFgDevice.isEmpty() ? "" : "; not supported: " + String.join(", ", missingFgDevice)));
+        }
         return List.copyOf(addedDevice);
     }
 
@@ -119,6 +151,45 @@ public final class VkNgxBoot {
         }
         if (!missingDevice.isEmpty()) {
             return "the GPU lacks NGX device extensions: " + String.join(", ", missingDevice);
+        }
+        return null;
+    }
+
+    /** The frame generation half of the shim's extension lists, or empty with {@link #fgProblem()} set. */
+    private static List<String> fgExtensions(java.util.function.Function<FgNative, List<String>> query) {
+        Ngx n = shim();
+        if (n == null) {
+            return List.of();
+        }
+        StringBuilder why = new StringBuilder();
+        FgNative fg = FgNative.load(n.shimPath, why);
+        if (fg == null) {
+            fgSkipped = "the shim's frame generation half did not load: " + why;
+            return List.of();
+        }
+        try {
+            fgSkipped = null;
+            return query.apply(fg);
+        } catch (RuntimeException e) {
+            fgSkipped = "the frame generation extension query failed: " + e.getMessage();
+            RrLog.warn("Vulkan backend: " + fgSkipped);
+            return List.of();
+        }
+    }
+
+    /** Why frame generation cannot run on Minecraft's Vulkan instance and device as they were created, or null. */
+    public static synchronized String fgProblem() {
+        String rr = deviceProblem();
+        if (rr != null) {
+            return rr;
+        }
+        if (fgSkipped != null) {
+            return fgSkipped;
+        }
+        // A missing instance extension is only logged: the list names the surface extensions of every window
+        // system, and only the one in use matters; the shim names the missing one when it creates its surface.
+        if (!missingFgDevice.isEmpty()) {
+            return "the GPU lacks device extensions frame generation needs: " + String.join(", ", missingFgDevice);
         }
         return null;
     }
