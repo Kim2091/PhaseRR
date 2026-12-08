@@ -318,8 +318,10 @@ public final class FgRuntime {
                 }
                 FgMatrices.fill(f, current, previous == null ? current : previous, anchor, s.flipClipY());
                 f.reset = reset;
+                // The jitter is in GL's bottom-up rows, as RR gets it with its unflipped images. DLSS-G's
+                // images are upright, so its Y is negated, like the motion's.
                 f.jitterX = s.sendJitter() ? jitterX : 0.0f;
-                f.jitterY = s.sendJitter() ? jitterY : 0.0f;
+                f.jitterY = s.sendJitter() ? -jitterY : 0.0f;
                 // The motion image holds pixels of its own resolution, the unit DLSS-G expects after the scale
                 // (DLSS-FG guide, "Motion Vectors (pMVecs)" and DLSSG.MvecScaleX/Y), so the scale is 1.
                 boolean normalized = s.debug().normalizedMotionScale();
