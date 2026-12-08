@@ -783,7 +783,11 @@ namespace {
         }
         const unsigned long long frameId = g->backbufferFrameId++;
 
-        const uint32_t family = g->info.queue_family;
+        // GL's images come from VK_QUEUE_FAMILY_EXTERNAL and go back to it; native images (Minecraft's Vulkan
+        // backend) stay in the queue family, so the barriers only order the accesses.
+        const bool native = (g->info.flags & FG_START_NATIVE_IMAGES) != 0;
+        const uint32_t family = native ? VK_QUEUE_FAMILY_IGNORED : g->info.queue_family;
+        const uint32_t external = native ? VK_QUEUE_FAMILY_IGNORED : VK_QUEUE_FAMILY_EXTERNAL;
         std::vector<VkImageMemoryBarrier> acquire;
         std::vector<VkImageMemoryBarrier> release;
         const rr_image* inputs[] = {&f.color, &f.hudless, &f.ui, &f.depth, &f.motion};
@@ -795,10 +799,10 @@ namespace {
             acquire.push_back(imageBarrier(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
                                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
-                                           VK_QUEUE_FAMILY_EXTERNAL, family));
+                                           external, family));
             release.push_back(imageBarrier(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, 0,
-                                           family, VK_QUEUE_FAMILY_EXTERNAL));
+                                           family, external));
         }
         for (uint32_t k = 0; k < generated; ++k) {
             acquire.push_back(imageBarrier(g->interp[k].image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, 0,
