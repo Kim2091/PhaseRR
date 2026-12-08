@@ -6,6 +6,7 @@ import com.google.gson.GsonBuilder;
 import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrMode;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgMode;
@@ -47,6 +48,8 @@ public final class RrConfig {
     public boolean bypass = false;
     /** RrMode name; AUTO follows the pack's DLSS_RR_MODE. */
     public String rrMode = RrMode.AUTO.name();
+    /** RrPreset name; DEFAULT lets NGX pick. An unknown name reads as DEFAULT. */
+    public String rrPreset = RrPreset.DEFAULT.name();
     public String hookPass = RrSettings.DEFAULT_HOOK_PASS;
     public String guidePass = RrSettings.DEFAULT_GUIDE_PASS;
     public boolean invertJitterX = false;
@@ -168,9 +171,9 @@ public final class RrConfig {
         MapTextureBudget.configure(c.mapTextureBudget, c.mapUpdatesPerFrame);
         RrStatus.setIfChanged("Map texture budget", MapTextureBudget.describe());
         RrRuntime.get().configure(new RrSettings(c.enabled, dir, shimDir, defaultDllDir().resolve("ngx-logs"),
-            c.vulkanValidation, c.ngxVerboseLog, c.bypass, RrMode.parse(c.rrMode), hook, guide, c.invertJitterX,
-            c.invertJitterY, c.specularHitDistance, c.flipClipY, c.transposeMatrices, c.entityMotion,
-            c.fullWindowDepth),
+            c.vulkanValidation, c.ngxVerboseLog, c.bypass, RrMode.parse(c.rrMode), RrPreset.parse(c.rrPreset), hook,
+            guide, c.invertJitterX, c.invertJitterY, c.specularHitDistance, c.flipClipY, c.transposeMatrices,
+            c.entityMotion, c.fullWindowDepth),
             c.overlaySeconds);
         FrameGeneration fgc = c.frameGeneration == null ? new FrameGeneration() : c.frameGeneration;
         FgRuntime.get().configure(new FgSettings(FgMode.parse(fgc.mode), Math.max(0, Math.min(2, fgc.swapchainWindow)),

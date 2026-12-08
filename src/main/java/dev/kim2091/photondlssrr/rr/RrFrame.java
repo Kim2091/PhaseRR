@@ -13,6 +13,8 @@ import static org.lwjgl.opengl.GL42C.glMemoryBarrier;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
 
+import dev.kim2091.photondlssrr.core.RrLog;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.gl.GlInterop;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.vk.Barriers;
@@ -66,6 +68,11 @@ public final class RrFrame implements AutoCloseable {
     public final int outputWidth;
     public final int outputHeight;
     public final int mode;
+    /** The preset asked for, and the one the feature was created with: Default after a fallback. */
+    public final RrPreset requestedPreset;
+    public final RrPreset preset;
+    /** Why the requested preset was dropped for Default, or null. */
+    public final String presetFallback;
 
     private final List<SharedImage> images = new ArrayList<>();
     private final SharedImage color;
@@ -92,7 +99,7 @@ public final class RrFrame implements AutoCloseable {
     private final RrTiming timing = new RrTiming(240);
 
     public RrFrame(VkContext vk, Ngx ngx, SharedSemaphore glDone, SharedSemaphore vkDone, int renderWidth,
-                   int renderHeight, int outputWidth, int outputHeight, int mode) {
+                   int renderHeight, int outputWidth, int outputHeight, int mode, RrPreset requestedPreset) {
         this.vk = vk;
         this.ngx = ngx;
         this.glDone = glDone;
@@ -102,6 +109,7 @@ public final class RrFrame implements AutoCloseable {
         this.outputWidth = outputWidth;
         this.outputHeight = outputHeight;
         this.mode = mode;
+        this.requestedPreset = requestedPreset;
         int fboA = 0;
         int fboB = 0;
         int staging = 0;
@@ -166,8 +174,26 @@ public final class RrFrame implements AutoCloseable {
             vk.submitAndWait(VK_NULL_HANDLE, VK_NULL_HANDLE);
 
             cmd = vk.begin();
-            ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode, Ngx.PRESET_DEFAULT,
-                true, false);
+            RrPreset used = requestedPreset;
+            String fallback = null;
+            try {
+                ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode,
+                    requestedPreset.ngx, true, false);
+            } catch (RuntimeException e) {
+                if (requestedPreset == RrPreset.DEFAULT) {
+                    throw e;
+                }
+                fallback = e.getMessage();
+                RrLog.warn("NGX did not create DLSS-RR with preset " + requestedPreset.label + " (" + fallback
+                    + "); creating it with preset Default instead");
+                ngx.drainLog();
+                used = RrPreset.DEFAULT;
+                cmd = vk.begin();
+                ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode, used.ngx, true,
+                    false);
+            }
+            preset = used;
+            presetFallback = fallback;
             featureCreated = true;
             vk.submitAndWait(VK_NULL_HANDLE, VK_NULL_HANDLE);
         } catch (RuntimeException e) {

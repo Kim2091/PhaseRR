@@ -127,8 +127,8 @@ About shows the version, the NVIDIA attribution and the licence lines.
 
 Mod Menu -> PhaseRR:
 
-- General: Enabled, RR mode (Auto follows the pack's DLSS-RR Mode), Bypass RR (A/B against the pack's
-  fallback), Entity motion vectors, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
+- General: Enabled, RR mode (Auto follows the pack's DLSS-RR Mode), RR preset (see below), Bypass RR
+  (A/B against the pack's fallback), Entity motion vectors, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
   in shadows (item frames skip their map's state, texture upload and item model in Iris's shadow pass,
   where Iris never draws maps; the frames still cast shadows), Map texture budget and Map updates per
   frame (map updates that resend the same colours are skipped, and at most that many real updates run per
@@ -137,8 +137,25 @@ Mod Menu -> PhaseRR:
 - Debug: "Run on Save" (Reset RR history, Interop self-test, RR test frame, Clear overlay), Specular
   hit distance, Flip clip Y, Transpose RR matrices, invert jitter X/Y, overlay time, Vulkan validation,
   verbose NGX log, hook pass and guide pass names.
-- Status: probe, Iris pass list, RR state, whether the hit distance is used, render/output size, NGX
-  optimal size, VRAM, and the RR GPU time averaged over the last 240 frames (also logged every 10 s).
+- Status: probe, Iris pass list, RR state, the RR preset in use, whether the hit distance is used,
+  render/output size, NGX optimal size, VRAM, and the RR GPU time averaged over the last 240 frames (also
+  logged every 10 s).
+
+RR preset (`rrPreset` in `config/phaserr.json`) is the Ray Reconstruction render preset NGX is asked for
+when it creates the feature, on both backends. The choices are the ones NGX SDK 310.9.16 lists for Ray
+Reconstruction in `nvsdk_ngx_defs_dlssd.h`, with NVIDIA's descriptions:
+
+| Setting   | NGX value | NVIDIA's description                                  |
+|-----------|-----------|-------------------------------------------------------|
+| `DEFAULT` | 0         | default behaviour, may or may not change after OTA    |
+| `D`       | 4         | transformer model                                     |
+| `E`       | 5         | latest transformer model                              |
+| `F`       | 6         | default model RR2                                     |
+
+`DEFAULT` is the default, so a config without the key behaves as before. Changing the preset re-creates
+the feature on the next frame, as a mode change does. If NGX will not create the feature with the chosen
+preset, the mod creates it with Default instead, logs a warning and shows the fallback in the "RR preset"
+and "RR feature" status lines; it stays on Default until the setting changes.
 
 While Enabled, Entity motion vectors, Full-window depth or Voxel upload is on, its button reads "On" and
 the feature's live status, for example "On - running" or "On - off: the pack has no RR guides (...)", so a
@@ -166,8 +183,8 @@ With Minecraft on its Vulkan backend and the Iris 1.12 build, the mod:
   SSBO 10 with `vkCmdUpdateBuffer`. Iris's `RenderBackend.sync(ALL_COMMANDS, MEMORY_READ, MEMORY_WRITE)`
   runs before and after, so Iris's barrier tracking covers the mod's commands. Nothing is copied between
   APIs and nothing waits on the CPU per frame.
-- recreates RR's images and the NGX feature (after the queue goes idle) when the window, the render scale
-  or the RR mode changes, frees them when a dimension or pack has no RR guides, and resets RR's history on
+- recreates RR's images and the NGX feature (after the queue goes idle) when the window, the render scale,
+  the RR mode or the RR preset changes, frees them when a dimension or pack has no RR guides, and resets RR's history on
   a pack reload or a teleport.
 
 Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
@@ -277,8 +294,9 @@ with an OpenGL 3.3 core context, outside the game. It reads `nvngx_dlssd.dll` in
 
 The harness also drives the real-frame path (DLAA and Performance, 2560x1600 by default; set
 `-Dphotondlssrr.harness.width/height/frames` through `JAVA_TOOL_OPTIONS` to change them) on GL objects
-shaped like Iris's, and once more with colortex0 shaped like an Iris 1.12 render target on Minecraft's
-OpenGL backend (every mip level allocated).
+shaped like Iris's, once more with colortex0 shaped like an Iris 1.12 render target on Minecraft's
+OpenGL backend (every mip level allocated), and once with RR preset E, which must be created without a
+fallback.
 
 `.\gradlew runClient -Pautotest` starts a dev client (vanilla, OpenGL) and queues both tests at start-up;
 put the shim in `run\config\phaserr\` first. With Iris, Sodium and Fabric API in `run\mods`,

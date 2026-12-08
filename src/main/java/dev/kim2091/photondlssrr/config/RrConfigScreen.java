@@ -2,9 +2,11 @@ package dev.kim2091.photondlssrr.config;
 
 import dev.kim2091.photondlssrr.PhaseRr;
 import dev.kim2091.photondlssrr.core.RrMode;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.map.MapTextureBudget;
+import dev.kim2091.photondlssrr.rr.PresetChoice;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
 import java.util.List;
@@ -48,6 +50,14 @@ public final class RrConfigScreen {
             .setTooltip(Component.translatable("phaserr.config.rr_mode.tooltip",
                 orNone(RrStatus.get("RR pack scale"))))
             .setSaveConsumer(v -> cfg.rrMode = v.name())
+            .build());
+        general.addEntry(eb.startEnumSelector(Component.translatable("phaserr.config.rr_preset"), RrPreset.class,
+                RrPreset.parse(cfg.rrPreset))
+            .setDefaultValue(RrPreset.DEFAULT)
+            .setEnumNameProvider(e -> Component.translatable("phaserr.config.rr_preset." + e.name().toLowerCase()))
+            .setTooltip(Component.translatable("phaserr.config.rr_preset.tooltip",
+                orNone(RrStatus.get(PresetChoice.STATUS))))
+            .setSaveConsumer(v -> cfg.rrPreset = v.name())
             .build());
         general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.bypass"), cfg.bypass)
             .setDefaultValue(false)
@@ -111,7 +121,6 @@ public final class RrConfigScreen {
                 RrConfig.defaultDllDir().toString()))
             .setSaveConsumer(v -> cfg.dllDir = v)
             .build());
-        general.addEntry(eb.startTextDescription(Component.translatable("phaserr.config.preset_note")).build());
 
         FgConfigScreen.addCategory(builder, eb, cfg);
 

@@ -4,9 +4,11 @@ import static org.lwjgl.opengl.GL20.glUniform1f;
 import static org.lwjgl.sdl.SDLInit.*;
 import static org.lwjgl.sdl.SDLVideo.*;
 
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.fg.FgMode;
+import dev.kim2091.photondlssrr.rr.PresetChoice;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 import dev.kim2091.photondlssrr.rr.RrTestFrame;
 
@@ -16,7 +18,7 @@ import org.lwjgl.opengl.GL;
 
 /**
  * Runs the mod's probe, interop self-test, RR test frame, the matrix, pose delta and depth upscale checks and the real-frame path (DLAA
- * and Performance at 2560x1600 by default, with the hit distance plane, and Performance without it) outside the game, on a hidden SDL window with an OpenGL 3.3 core context like
+ * and Performance at 2560x1600 by default, with the hit distance plane, Performance without it and Performance with RR preset E) outside the game, on a hidden SDL window with an OpenGL 3.3 core context like
  * Minecraft's. Not part of the mod jar.
  *
  * Arguments: dllDir shimDir logDir [validation true|false]
@@ -57,7 +59,8 @@ public final class Harness {
         GL.createCapabilities();
 
         RrRuntime rt = RrRuntime.get();
-        rt.configure(RrSettings.forTests(dllDir, shimDir, logDir, validation), 20);
+        RrSettings settings = RrSettings.forTests(dllDir, shimDir, logDir, validation);
+        rt.configure(settings, 20);
         rt.onPresent(640, 360);
         rt.request(RrRuntime.Action.INTEROP_SELF_TEST);
         rt.onPresent(640, 360);
@@ -80,6 +83,15 @@ public final class Harness {
             Math.min(frames, 60), false);
         RealFrameTest.Result iris112 = RealFrameTest.run(rt, "Performance, Iris 1.12 OpenGL colortex0 (mip chain)", outW,
             outH, 0.5f, Math.min(frames, 60), true, true);
+        // A non-default preset: the live feature is re-created with it on the next frame and must run.
+        rt.configure(settings.withPreset(RrPreset.E), 20);
+        RealFrameTest.Result presetRun = RealFrameTest.run(rt, "Performance, preset E", outW, outH, 0.5f,
+            Math.min(frames, 60), true);
+        String presetStatus = RrStatus.get(PresetChoice.STATUS);
+        String featureStatus = String.valueOf(RrStatus.get("RR feature"));
+        boolean preset = presetRun.pass() && "E".equals(presetStatus) && featureStatus.contains("preset E;");
+        System.out.println("Preset check: " + (preset ? "PASS" : "FAIL") + ", RR preset status " + presetStatus);
+        rt.configure(settings, 20);
         int fgFrames = Integer.getInteger("photondlssrr.harness.fgFrames", 150);
         boolean fg = true;
         for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X4}) {
@@ -101,7 +113,7 @@ public final class Harness {
             + ", RR " + (rr ? "PASS" : "FAIL") + ", real-frame DLAA " + (dlaa.pass() ? "PASS" : "FAIL")
             + ", real-frame Performance " + (perf.pass() ? "PASS" : "FAIL") + ", real-frame without hit distance "
             + (guidesOnly.pass() ? "PASS" : "FAIL") + ", real-frame Iris 1.12 OpenGL targets "
-            + (iris112.pass() ? "PASS" : "FAIL") + ", matrices " + (matrices ? "PASS" : "FAIL") + ", pose delta "
+            + (iris112.pass() ? "PASS" : "FAIL") + ", preset E " + (preset ? "PASS" : "FAIL") + ", matrices " + (matrices ? "PASS" : "FAIL") + ", pose delta "
             + (poseDelta ? "PASS" : "FAIL") + ", depth upscale " + (depth ? "PASS" : "FAIL") + ", map budget "
             + (mapBudget ? "PASS" : "FAIL") + ", config migration " + (migration ? "PASS" : "FAIL") + ", frame generation "
             + (fg ? "PASS" : "FAIL") + " ====");
@@ -109,7 +121,8 @@ public final class Harness {
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         SDL_Quit();
-        System.exit(probe && interop && rr && dlaa.pass() && perf.pass() && guidesOnly.pass() && iris112.pass() && matrices && poseDelta && depth
+        System.exit(probe && interop && rr && dlaa.pass() && perf.pass() && guidesOnly.pass() && iris112.pass() && preset && matrices
+            && poseDelta && depth
             && mapBudget && migration && fg ? 0 : 1);
     }
 
