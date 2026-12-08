@@ -6,6 +6,11 @@
 
 Install the jar and the shim (`librr_shim.so` / `rr_shim.dll`) from the same build.
 
+- Frame generation ABI 5 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): low latency.
+  `FG_START_LOW_LATENCY` in `fg_start_info.flags`, the new functions `fg_latency_mode`,
+  `fg_latency_sleep`, `fg_latency_marker` and `fg_latency_stats`, and a 14th `fg_stats` value (hand-off
+  to the real frame's present). No struct changed. Both backends still run on an ABI 4 shim, without
+  Reflex; the OpenGL backend still runs on 0.9.0's (ABI 2).
 - Frame generation ABI 4 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): DLSS-G is created with the
   size of its depth and motion (below), and `fg_start_info.reserved` became `flags`, with
   `FG_START_NATIVE_IMAGES` for the Vulkan backend. No struct changed size (`fg_start_info` is 104 bytes,
@@ -36,6 +41,24 @@ See `docs/FRAME-GENERATION.md`, "Input audit". Not yet confirmed in game. Both b
   DLSS-G is handed.
 - Offline harness: `FgInputCheck`, a CPU check of frame generation's motion, depth and matrix
   conventions (also runs alone, without a GPU).
+
+### Frame generation latency
+
+See `docs/FRAME-GENERATION.md`, "Low latency". Not yet run on a GPU.
+
+- "Low latency (Reflex)" on the Frame Generation page: Off, On (default), On + Boost.
+- Vulkan backend: NVIDIA Reflex through `VK_NV_low_latency2`. The mod adds it and `VK_KHR_present_id` to
+  Minecraft's device when the driver has both; the shim creates its swapchain for low latency, marks its
+  present queue out of band, and runs the driver's sleep at the start of each frame, before Minecraft polls
+  input, with markers for simulation, render submit and the hand-off to the present thread.
+- With vsync on, the real frame rate is capped 1 % under refresh / (generated + 1) (81.7 fps at 2x on
+  165 Hz), so the swapchain's queue no longer fills: through Reflex's minimum interval, or a wait of the
+  mod's own on the OpenGL backend and without the extension.
+- Vulkan backend: the wait for a free image set comes before the input poll, so it no longer ages the
+  frame's input (with low latency Off too).
+- "Frame generation latency" status line and log: input to present (input to hand-off plus hand-off to
+  the real frame's present), Reflex's sleep and the driver's report. F3 entry `phaserr:frame_generation`
+  (turn on in the debug options screen).
 
 ### Frame generation on the Vulkan backend
 

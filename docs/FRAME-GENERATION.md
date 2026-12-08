@@ -74,11 +74,14 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
   with `dlopen`. `fg_start_info` (since ABI 2) carries the window system, the `wl_display` and the logical
   size. ABI 4 changed no struct size: it marks shims that create DLSS-G with its internal size and that
   know `fg_start_info.flags` (`FG_START_NATIVE_IMAGES`, the Vulkan backend). ABI 3 was used by two
-  unreleased test builds for one of the two changes each, so the jar refuses it. Which shims run:
+  unreleased test builds for one of the two changes each, so the jar refuses it. ABI 5 adds low latency
+  (`FG_START_LOW_LATENCY`, the `fg_latency_*` functions, a 14th `fg_stats` value; see "Low latency"), again
+  without a struct change. Which shims run:
 
   | Shim's frame generation ABI | OpenGL backend | Vulkan backend |
   |---|---|---|
-  | 4 (this build) | runs | runs |
+  | 5 (this build) | runs | runs, with Reflex when the driver has `VK_NV_low_latency2` |
+  | 4 (earlier test builds) | runs | runs without Reflex (the vsync frame cap still applies) |
   | 3 (unreleased test builds) | refused | refused |
   | 2 (0.9.0) | runs without the create fix; log and status line warn | refused |
   | 1 and older | refused | refused |
@@ -94,11 +97,11 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
   are not rendered by Minecraft, so nothing is submitted.
 - Latency: DLSS-G holds the real frame back by m/(m+1) of a real frame interval (about 14 ms at 2x and
   21 ms at 4x at 35 fps), plus the time from the end of the frame to the generated frames being ready
-  (3 to 7 ms in the harness). Reflex is not available through NGX on this path (the Reflex SDK is a
-  separate licence and needs the game's input and simulation markers). The mod instead keeps the queue
-  short: there are two image sets, the render thread waits at the start of a frame (before it renders)
-  only when the set it needs is still being read, and the pacer drains a waiting frame instead of
-  letting it add a frame of latency. Vulkan's `VK_NV_low_latency2` would be the next step and is not used.
+  (3 to 7 ms in the harness). The mod keeps the queue short: there are two image sets, the render thread
+  waits at the start of a frame only when the set it needs is still being read, and the pacer drains a
+  waiting frame instead of letting it add a frame of latency. On the Vulkan backend NVIDIA Reflex runs
+  through `VK_NV_low_latency2`, and with vsync on both backends cap the real rate under the refresh rate;
+  see "Low latency".
 - Multi Frame Generation and vsync: the swapchain has max(3, minImageCount) images in every mode. With
   vsync off (IMMEDIATE or MAILBOX) the m generated frames and the real frame go out at the paced times.
   With vsync on (FIFO) the output rate (real fps x (m + 1)) must stay at or below the refresh rate: above
@@ -362,8 +365,9 @@ Read from the 26.3 jar with `javap -c`:
      captured camera (`Iris112Parts.cameraView`).
    The shaders are GLSL compiled at run time with shaderc (Minecraft's Vulkan backend ships and loads it
    for its own shaders); they use only the `Shader` capability.
-6. Synchronisation: at the start of the frame (`renderFrame` HEAD) the render thread waits on the CPU for
-   a free slot (`fg_begin_slot`), and when the present thread signalled the slot's `vkDone`, the frame's
+6. Synchronisation: at the start of the frame (in `Minecraft.run` before the input poll once frame
+   generation runs, else at `renderFrame` HEAD) the render thread waits on the CPU for a free slot
+   (`fg_begin_slot`), and when the present thread signalled the slot's `vkDone`, the frame's
    submission waits on it (`VulkanCommandEncoder.waitSemaphore`, all commands). The frame's last command
    buffer signals the slot's `renderDone` (the `gl_done` of `fg_frame`). The frame goes to the present
    thread with `fg_submit` only after `CommandEncoder.submit`, so its binary-semaphore wait always has
@@ -431,6 +435,131 @@ Logs to check: `Vulkan backend: added queue 1 of family 0 ... for frame generati
 4. Failure notice: frame generation on with a pack without DLSS-RR (notice after 15 s), and with
    `libnvidia-ngx-dlssg.so.*` moved away (notice at once).
 
+## Low latency
+
+Status: built (shim ABI 5), not run on a GPU. The report was "frame generation works nicely, just heavy
+on latency" (Vulkan backend, 3440x1440 at a fixed 165 Hz, vsync on, VRR off, RTX 5080, driver 620.85.02).
+
+### Where the latency comes from
+
+Read from the code and the 26.3 jar; nothing measured yet (the numbers below are what the status line will
+show).
+
+1. Interpolation (inherent): the real frame N is shown only after the m generated frames between N-1 and
+   N, about m/(m+1) of a real frame interval after it is ready (8 ms at 2x and 60 real fps, 24 ms at 4x
+   and 31 fps), plus DLSS-G's own time (1.5 to 2.8 ms) and the hand-off.
+2. Vsync on a fixed-refresh display: FIFO shows one image per refresh (6.06 ms at 165 Hz). When real fps x
+   (m + 1) exceeds the refresh rate, the swapchain's three images fill, `vkAcquireNextImageKHR` blocks the
+   present thread, the next real frame waits in the present thread's queue ("queued" on the status line)
+   and the pacer finally drops generated frames ("dropped late"). Every queued image is a refresh of
+   latency (up to about 12 ms with three images), and the frame waiting in the shim's queue adds most of a
+   real frame. Before this change the only remedy was the player's own frame limiter.
+3. The GPU queue: Minecraft's Vulkan encoder waits, after each `submit`, for the submission before the last
+   one (`currentSubmitIndex - 2`), so when the GPU is the bottleneck the render thread runs one frame ahead
+   of the GPU. A frame's input is then read while the GPU still works on the previous frame: up to a GPU
+   frame of extra latency. With frame generation on, Minecraft's own swapchain is idle, so nothing else
+   holds the render thread back (no present back-pressure). This is what Reflex removes.
+4. The image-set wait: at `renderFrame` HEAD the render thread waited for a free image set (two sets; the
+   present thread frees one once DLSS-G has read it). That wait came after `RenderSystem.pollEvents` and
+   the tick's mouse movement, so any time spent there aged the frame's input.
+5. Minecraft's frame limiter (`FramerateLimiter.limitDisplayFPS`) runs at the end of `renderFrame`, after
+   the frame, which is the right place; it does not add latency of its own beyond its cap.
+
+### How DLSS-G is normally paired with Reflex
+
+In games DLSS-G comes through Streamline: `sl.dlss_g` requires `sl.reflex` (Reflex on whenever frame
+generation is) and PCL markers from the game (simulation start/end, render submit start/end, present
+start/end, input sample). The game presents once per frame; Streamline's frame generation presents the
+generated and real frames from its own thread and marks that queue's work as out of band. Reflex's sleep
+at the start of the game's frame is what keeps the render queue empty.
+
+Through NGX directly the application owns all of it. The DLSS-FG Programming Guide (310.7.0) says only
+that "DLSS-FG works with NVIDIA Reflex to maintain a responsive experience" and has no Reflex parameter:
+DLSS-G's NGX feature takes no markers and no sleep. The Reflex SDK is a separate download and licence and
+is not needed on Vulkan, where the same driver mechanism is the extension `VK_NV_low_latency2`:
+`vkSetLatencySleepModeNV` (on, boost, minimum interval), `vkLatencySleepNV` (signals a timeline semaphore
+when the frame may start), `vkSetLatencyMarkerNV` (the PCL markers per present id),
+`vkGetLatencyTimingsNV` (the driver's per-frame report), `vkQueueNotifyOutOfBandNV` (a queue whose work is
+not the game's rendering, such as frame generation's) and `VkSwapchainLatencyCreateInfoNV`. It needs
+`VK_KHR_present_id` and timeline semaphores. NVIDIA's Linux driver has it (`vulkaninfo` with 620.85.02 on
+the RTX 5080: `VK_NV_low_latency2` revision 3, `VK_KHR_present_id`, `VK_KHR_present_id2`,
+`timelineSemaphore`); DXVK-NVAPI uses it for Reflex on Linux. There is no Reflex on OpenGL.
+
+### Design
+
+- Device: `VkNgxBoot` adds `VK_NV_low_latency2` and `VK_KHR_present_id` to Minecraft's device whenever the
+  mod is enabled and the driver has both (enabling them costs nothing until a mode is set). Minecraft
+  already enables `timelineSemaphore`. The `presentId` feature is not enabled and no `VkPresentIdKHR` is
+  chained: the markers carry the frame id themselves. A missing extension only leaves Reflex off.
+- Shim (`FG_START_LOW_LATENCY`, ABI 5): the swapchain is created with `latencyModeEnable` and gets the
+  stored mode again whenever the present thread recreates it; the present queue is marked out of band as
+  a present queue (`PHASERR_REFLEX_OOB=render` marks it as a render queue, `0` leaves it in band, for
+  testing). `fg_latency_mode`, `fg_latency_sleep`, `fg_latency_marker` and `fg_latency_stats` take the
+  swapchain under a shared lock that the present thread takes exclusively to replace or destroy it.
+- The sleep: on a thread of the shim's own, as OpenRemix does it (the driver's sleep now and then holds for
+  several frames); the render thread waits at most about a frame (the smoothed interval between sleeps,
+  8 to 100 ms, and at least the frame cap). Markers and the timing query are skipped while a sleep is in
+  progress, since the driver would hold the caller for it.
+- Where Minecraft's frame is marked (`MinecraftFgMixin`): in `Minecraft.run`, just before
+  `RenderSystem.pollEvents`: the image-set wait (moved here from `renderFrame` HEAD), the Reflex sleep,
+  then `SIMULATION_START` and `INPUT_SAMPLE` (`runTick` follows: the ticks, `handleAccumulatedMovement`,
+  `renderFrame`). Before `GameRenderer.render`: `SIMULATION_END`, `RENDERSUBMIT_START`. After
+  `CommandEncoder.submit`: `RENDERSUBMIT_END`, then `PRESENT_START` and `PRESENT_END` around `fg_submit`,
+  the hand-off to the present thread, which is where Streamline puts the game's present. The present
+  thread's own presents are not marked (its queue is out of band); marking them would let the driver
+  hold the present thread behind a sleep.
+- Frame cap: with vsync on (FIFO), the real rate is capped at 99 % of refresh / (m + 1), m being the
+  generated frames of the last frame (0 in menus), from SDL's refresh rate of the window's display. With
+  Reflex it is the sleep's `minimumIntervalUs`; without it the mod waits at the same point itself
+  (OpenGL backend, an ABI 4 shim, a driver without the extension, or a failed `vkSetLatencySleepModeNV`).
+  With vsync off there is no cap. The 1 % keeps the FIFO queue from filling over time; the price is one
+  repeated refresh about every 100 output frames, which a fixed-rate display shows as a small hitch
+  anyway whenever the rates differ.
+- Setting: "Low latency (Reflex)", Off, On (default), On + Boost; applies on the next frame, no restart.
+  Off is the behaviour before this change, except for the earlier image-set wait.
+
+### What can be measured
+
+- "Frame generation latency" status line (config screen, Status page, log every 10 s): input to present =
+  input to hand-off (Java, `System.nanoTime` from the frame start after the sleep to `fg_submit`) +
+  hand-off to the real frame's `vkQueuePresentKHR` (shim, `fg_stats` value 13). Scan-out (up to a refresh
+  with FIFO, plus the compositor) is not included. Both backends.
+- With Reflex: the mean sleep, and the driver's report over the frames it keeps
+  (`vkGetLatencyTimingsNV`): simulation start to GPU render end, input sample to GPU render end,
+  simulation, submit and GPU render times.
+- F3: the entry `phaserr:frame_generation` (off by default, like every entry Minecraft's profiles do not
+  name; turn it on in the debug options screen, F3 + F6) shows mode, presented and real fps, input to
+  present and whether Reflex or the cap runs.
+
+### Open questions (GPU test)
+
+- Whether the driver's sleep paces Minecraft's graphics queue when the swapchain's presents come from
+  another queue marked out of band. If the "sleep" figure stays 0 while the GPU is the bottleneck, try
+  `PHASERR_REFLEX_OOB=render` and `PHASERR_REFLEX_OOB=0`.
+- Whether the driver reports GPU times without `VkLatencySubmissionPresentIdNV` on Minecraft's
+  submissions (the driver report then shows GPU 0).
+- Whether marker calls from the render thread race the present thread's `vkQueuePresentKHR` on the same
+  swapchain in the validation layer's view (the spec does not mark these swapchain parameters as
+  externally synchronised; the driver is built for Streamline doing the same).
+
+### In-game test plan
+
+1. Log: `Vulkan backend: low latency (Reflex) device extensions added: VK_NV_low_latency2,
+   VK_KHR_present_id` at start-up, then `Frame generation started on the Vulkan backend: ... Reflex
+   available, low latency setting ON`.
+2. 2x, vsync on, Low latency Off: note "Frame generation latency" (input to present), "queued" and
+   "dropped late" on the "Frame generation" line, at a spot where the real rate exceeds 82 fps and at one
+   where the GPU is the bottleneck.
+3. Same spots, Low latency On: real fps at most 81.7 at 2x (40.8 at 4x), "queued" near 0, no "dropped
+   late", input to present lower; with the GPU the bottleneck, "sleep" above 0 and lower input to
+   present. Flick the mouse to compare the feel.
+4. On + Boost: GPU clocks stay up in `nvidia-smi`; latency similar or slightly lower.
+5. Vsync off: no cap; Reflex alone.
+6. F3 + F6, turn on `phaserr:frame_generation`; F3 shows the line.
+7. OpenGL backend (Iris 1.12 on OpenGL): "no Reflex", cap only, latency line present.
+8. Resize, fullscreen, minimise and toggle frame generation off and on with Low latency On (swapchain
+   recreation under the lock): no hang, no `VUID` with the validation layer.
+
 ## Milestones
 
 All three are built and pass the offline harness (`gradlew runHarness`, `FrameGenTest`), which drives the
@@ -495,7 +624,9 @@ game:
   real frame rate.
 - Effects drawn after the pack's final pass that have no motion (Physics Mod smoke and fire) move with
   the surface behind them in generated frames.
-- No Reflex. The added latency is the interpolation delay above.
+- Low latency is built but not run on a GPU: whether the driver's Reflex sleep works on a swapchain whose
+  presents come from an out-of-band queue while the game renders on another (see "Low latency", "Open
+  questions"). The interpolation delay itself stays.
 - VRAM: two image sets (three window-size RGBA8 images and two render-size images each), four window-size
   RGBA8 images in the present thread, plus DLSS-G's own memory.
 - NGX calls now come from two threads and are serialised by one mutex in the shim.

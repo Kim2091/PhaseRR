@@ -16,7 +16,7 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 | Changed-surface mask | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
 | Voxel upload | yes | not ported | not ported |
-| Frame generation | yes | yes (not tested in game) | yes, new, not tested on a GPU (FG shim ABI 4) |
+| Frame generation | yes | yes (not tested in game) | yes (FG shim ABI 5; 4 without Reflex) |
 | Debug interop tests | yes | yes | skipped |
 
 Iris 1.12 on OpenGL and entity motion vectors with Iris 1.12 are new in 0.7.0 and not tested in game yet.
@@ -191,8 +191,10 @@ With Minecraft on its Vulkan backend and the Iris 1.12 build, the mod:
 Frame generation runs on the Vulkan backend too (not tested on a GPU yet): the mod adds a queue to
 Minecraft's graphics family for its present thread, builds DLSS-G's inputs in Minecraft's own command
 buffers, skips Minecraft's swapchain acquire and present while it runs, and presents on a child surface
-over the game window. It needs the shim from the same build (frame generation ABI 4). See "Vulkan
-backend" in `docs/FRAME-GENERATION.md`.
+over the game window. It needs the shim from the same build (frame generation ABI 5; an ABI 4 shim runs
+without Reflex). With the driver's `VK_NV_low_latency2` the mod adds it and `VK_KHR_present_id` to
+Minecraft's device for NVIDIA Reflex (see "Low latency" under "Frame generation"). See "Vulkan backend"
+in `docs/FRAME-GENERATION.md`.
 
 Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
 not written, so Phase Shaders' Voxel Source Auto keeps its own voxels), full-window depth, and
@@ -222,7 +224,7 @@ Mod Menu -> PhaseRR -> Frame Generation: "DLSS Frame Generation" Off (default), 
 watermark). While it is on, the mod presents through its own Vulkan swapchain and DLSS-G generates frames
 between the pack's real frames; menus pass through. "Present only" uses the same path without generated
 frames, to compare pacing and input feel with Off. Status shows "Frame generation", "Frame generation
-support" and "Frame generation inputs". When it is on but cannot start or stops after an error, the
+support", "Frame generation inputs" and "Frame generation latency". When it is on but cannot start or stops after an error, the
 reason shows once in game as a toast and a chat line. Both backends (the Vulkan backend needs Iris 1.12).
 See `docs/FRAME-GENERATION.md`.
 
@@ -240,10 +242,29 @@ Getting a good picture out of it:
   are paced evenly, and a fixed-rate display can only show them on its own grid, which reads as judder
   (at 4x from 31 fps on a fixed 165 Hz display the present interval wavers by +- 2 ms). With vsync on,
   keep real fps times the multiplier below the refresh rate (on 165 Hz: 82 fps at 2x, 55 at 3x, 41 at
-  4x), with Minecraft's frame limiter if needed; above it frames queue up and input lags. Vsync off
+  4x); "Low latency" On or On + Boost caps it there for you (below), else use Minecraft's frame
+  limiter. Above it frames queue up and input lags. Vsync off
   avoids the queue and tears instead on a fixed-rate display.
-- Latency. Frame generation holds each real frame back by most of a frame interval and there is no
-  Reflex on this path, so input feels like the real frame rate at best.
+- Latency. Frame generation holds each real frame back by most of a frame interval (m / (m + 1) of it at
+  m generated frames), so input feels like the real frame rate at best. "Low latency (Reflex)" (On by
+  default; Off, On, On + Boost) keeps the rest short:
+  - Vulkan backend, NVIDIA driver with `VK_NV_low_latency2` (the Linux driver has it; 620.85.02 on an
+    RTX 5080 lists revision 3): NVIDIA Reflex runs on the mod's swapchain. Its sleep holds each frame at the
+    start, before Minecraft reads input, until starting it will not queue it behind the GPU, and the
+    frame's markers (simulation, render submit, hand-off to the present thread) go to the driver. On +
+    Boost also keeps the GPU clocks up. DLSS-G itself takes no Reflex input through NGX.
+  - With vsync on, both settings cap the real frame rate 1 % under refresh / (m + 1) (on 165 Hz: 81.7 fps
+    at 2x, 54.5 at 3x, 40.8 at 4x), so the display's queue never fills; this is the cap Reflex's minimum
+    interval applies, or a wait of the mod's own without Reflex (OpenGL backend, an older shim, a driver
+    without the extension). With vsync off there is no cap.
+  - The wait for a free image set now comes before the input poll too (Vulkan backend), so it no longer
+    makes the frame's input older.
+  - The "Frame generation latency" status line (also on the Frame Generation page, and in the log every
+    10 s) gives input to present: input to the hand-off of the frame (measured by the mod), plus hand-off
+    to the present of its real frame (measured by the shim); the display's scan-out comes on top. With
+    Reflex it adds Reflex's sleep and the driver's own report (game to render end, GPU time). The F3
+    entry `phaserr:frame_generation` shows the same in one line; turn it on in the debug options screen
+    (F3 + F6).
 - The jar and the shim must come from the same build; the Status line says so when they do not. On the
   OpenGL backend 0.9.0's shim still runs, with a warning, but without the fix that tells DLSS-G the size
   of its depth and motion; the Vulkan backend refuses it.
