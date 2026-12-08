@@ -71,7 +71,8 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
   destination of the window's logical size. A swapchain on the game surface itself is never tried: the
   driver's WSI creates a second `wp_linux_drm_syncobj_surface_v1` for a surface EGL already set one up
   for, a protocol error that kills the game's Wayland connection. libxcb and libwayland-client are loaded
-  with `dlopen`. `fg_start_info` (ABI 2) carries the window system, the `wl_display` and the logical size.
+  with `dlopen`. `fg_start_info` (since ABI 2) carries the window system, the `wl_display` and the logical
+  size. ABI 3 changed no struct: it marks shims that create DLSS-G with its internal size.
 - On Linux the present thread has a 64 MiB stack, and `fg_query`, the extension queries and `fg_stop` run
   on the shim's NGX thread, because NVIDIA's Linux NGX keeps about 1 MiB on the stack.
 - Vsync follows Minecraft's option: FIFO with vsync on, IMMEDIATE (else MAILBOX, else FIFO) with it off.
@@ -99,19 +100,22 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
 DLSS-G needs depth, motion vectors and camera data for the final frame.
 
 - Motion vectors: the same render-resolution motion RR gets (SSBO 9 plane 0, render pixels, current to
-  previous). DLSS-G gets them with `mvecScale = 1 / render size`, so they are normalised.
+  previous, unjittered, not dilated, camera motion included; the sky moves with the camera's rotation).
+  DLSS-G gets them with `mvecScale = 1`: they already are pixels of the motion image, the unit the
+  guide asks for (see "Input audit").
 - Depth: DLSS-G needs hardware (non-linear) depth consistent with its matrices. The mod converts the
   pack's linear view depth (SSBO 9 plane 1, the depth RR gets) with the frame's own projection, so depth,
-  motion and `cameraViewToClip` match by construction. Both are at render resolution, the size DLSS-G is
-  created with as its render size.
+  motion and `cameraViewToClip` match by construction; the sky and anything past the far plane is 1.
+  Both are at render resolution, the size DLSS-G is created with as its internal size
+  (`DLSSG.InternalWidth/Height`, set by the shim).
 - Both are captured in the Iris hook right after RR ran, so they belong to the frame whose colour is
   presented. Frames without them (another dimension, no RR guides, Bypass RR) pass through.
 - Orientation: GL stores row 0 at the bottom. The mod stores all DLSS-G inputs upright (row 0 at the top,
   as NGX expects), so it negates motion Y; the matrices need no clip flip. Debug toggles exist for both.
 - Matrices: `cameraViewToClip` is Iris's unjittered `gbufferProjection` with depth mapped to [0, 1];
   `clipToPrevClip` is built from this and the previous frame's view-projection, both relative to a world
-  anchor near the camera for float precision. The jitter (the pack's R2 jitter, the same RR gets) goes to
-  `jitterOffset`.
+  anchor near the camera for float precision. The jitter (the pack's R2 jitter, the same RR gets, with Y
+  negated for the upright images) goes to `jitterOffset` in render pixels.
 - The final frame is RR's upscaled output plus the pack's post-processing. The HUD and hand are covered
   above. Effects drawn after the pack without depth (Physics Mod smoke) move with the motion of whatever
   is behind them.
@@ -159,6 +163,114 @@ blitFromTexture: colour -> colour (s), UI pass,  ---> wait GL semaphore, NGX DLS
 - Modes: Off, Present only (milestone 1: the swapchain path at 1:1), 2x, 3x, 4x. 3x and 4x need
   `MultiFrameCountMax` of 2 and 3; the Status line shows what NGX reports.
 
+## Input audit
+
+0.9.0's generated frames smeared and warped everywhere, worst near the screen edges (3440x1440, RR
+Performance, 4x at about 31 real fps). The inputs were checked one by one against the DLSS-FG Programming
+Guide 310.7.0 (`doc/DLSS-FG Programming Guide.pdf` in the SDK) and the SDK headers. None of the fixes
+below has been run on a GPU yet; "What to test" says how to confirm each in game.
+
+Wrong, fixed:
+
+| Input | Guide | 0.9.0 | Now |
+|---|---|---|---|
+| Size of depth and motion at create | "RenderWidth/Height: the resolution at which the game was initially rendered ... the depth and motion vector resources should be this resolution" (5. Feature Lifecycle); `DLSSG.MVecs` and `DLSSG.Depth` "should match the internal width and height you provided when creating the feature" | The shim filled `NVSDK_NGX_DLSSG_Create_Params.RenderWidth/Height`, but the SDK's Vulkan helper `NGX_VK_CREATE_DLSSG` drops them (the D3D12 helper sets `DLSSG.InternalWidth`, `DLSSG.InternalHeight`, `DLSSG.DynamicResolution`; the Vulkan one does not). DLSS-G was created without the size of its 1720x720 guides for a 3440x1440 backbuffer | The shim sets the three parameters itself before `NGX_VK_CREATE_DLSSG` |
+| `mvecScale` | "The value at each pixel represents the distance ... in pixels at the resolution of the motion vector resource"; `DLSSG.MvecScaleX/Y`: "Common values are +-1 (if no scale needs to be applied), or +- the width of the motion vector resource (if motion vectors are in normalized/UV space)" | `1 / render size` with vectors already in pixels: DLSS-G got motion about 1700 times too short, in effect none | 1 |
+| `jitterOffset` Y | (no unit or sign given; the images are top-down) | GL's bottom-up Y with upright images | Y negated, like the motion's |
+| `reset` | "Set this to true whenever ... the contents of the current frame are unrelated to the contents of the previous frame" | After pass-through frames, a 16-block jump and a moved anchor only | Also whenever RR's history resets (new Iris pipeline or pass list) |
+
+The `mvecScale` row rests on the guide's text. The comment on the field in `nvsdk_ngx_params_dlssg.h`
+and `nvsdk_ngx_defs_dlssg.h` ("scale factors used to normalize motion vectors (so the values are in
+[-1,1] range)") says the opposite; it reads like Streamline's convention, where the scale normalises.
+The two cannot both hold. The guide is newer, written for NGX and explicit, so the mod follows it; the debug
+option "FG motion scale 1 / size (0.9.0)" (`frameGeneration.normalizedMotionScale`) sends the old value
+for a direct comparison. With the wrong one of the two, generated frames tear apart as soon as the
+camera moves.
+
+Checked, right as they were:
+
+- Motion: current to previous, +X right and +Y down after the mod turns the image upright and negates Y,
+  camera motion included (`cameraMotionIncluded`), not dilated, not jittered (the pack jitters only its
+  raster; both ends of a vector go through the unjittered matrices). The sky carries the camera's
+  rotation, not zero. The subrect is the whole image.
+- Depth: R32F, hardware depth in [0, 1] of the same unjittered projection as `cameraViewToClip`,
+  `depthInverted` false, the same frame as the colour (captured in the Iris hook that ran RR for it).
+  With Minecraft's 0.05-block near plane DLSS-G's linear depth `1 / (1 - depth)` is 20 per block, so its
+  default near/far partition (600) lies 30 blocks out.
+- Matrices: row-major for row vectors (OpenGL's column-major memory layout), this frame's
+  `cameraViewToClip` and its inverse without jitter, `clipToPrevClip` from this and the previous
+  submitted frame's view-projection. Clip space needs no Y flip: +Y is up in GL and in NGX, and the
+  images are upright. `FgInputCheck` (offline harness, no GPU) rebuilds the pack's motion for 256 points
+  and finds `clipToPrevClip` predicts it to 0.00 px; a transposed matrix or an unflipped motion Y fails.
+- Camera: position relative to the anchor, right/up/forward from the view matrix, near and far from the
+  projection, vertical FOV in radians, aspect ratio from the projection (the window's, not a
+  render-size ratio; both are equal anyway).
+- Colour: the final tonemapped 8-bit frame with the GUI as `pBackbuffer`, the same frame before the GUI
+  as `pHudless`, the UI image as `pUI`, all at the window's size; `colorBuffersHDR` false. The hand is
+  part of the level, so it is in the HUD-less colour and gets interpolated.
+- Per-frame flags: one evaluate per generated frame with `multiFrameIndex` 1 to `multiFrameCount` and
+  otherwise identical parameters; menus and frames without guides are not evaluated at all and the next
+  game frame resets; `BackbufferFrameID` counts every frame the present thread handles, also those.
+  The "dropped by DLSS-G" count is `OutputDisableInterpolation`: three frames at 4x for each reset
+  (start, leaving a menu), as designed.
+
+Not the mod's to fix here, still visible:
+
+- Things that move by themselves and have no motion of their own in the pack's buffer (entities, block
+  entities, the hand when it swings) get the motion of the camera, so DLSS-G falls back on its optical
+  flow for them. That is the motion-vector work, separate from this.
+- Translucent GUI (hotbar, chat background, a full-screen overlay) counts as opaque UI, so the scene
+  under it updates at the real frame rate.
+
+### Base frame rate
+
+The SDK's guide and UI guidelines name no minimum. What interpolation can do follows from the motion
+per real frame: at 31 fps two real frames are 32 ms apart. In a 90 degree/s turn at Minecraft's default
+FOV on a 3440-wide window the image moves about 50 output pixels between them in the middle of the
+screen and, because of the perspective, three to four times that at the left and right edges (half of
+both at 60 fps). A strip that wide at the leading edge exists only in the newer frame and one at the
+trailing edge only in the older, so generated frames must stretch one frame's pixels there: some smear
+at the screen edges during turns is inherent, worst on an ultrawide, grows with turn speed and shrinks
+with the base rate. Disocclusion behind near objects behaves the same. With correct inputs the middle
+of the screen should be clean at 31 fps in a steady turn; fast flicks will still smear at the edges.
+At 4x three of every four displayed frames are generated (one of two at 2x), so the same errors are on
+screen more of the time. For a first impression use 2x at 40 real fps or more.
+
+### Pacing on this display
+
+The reporting display is 3440x1440 at 165 Hz without variable refresh ("Vrr: Never" in KScreen).
+The log line was 4x at 30.9 real fps: 136 presented fps, interval 7.33 ms +- 2.20, FIFO. Generated
+frames are paced 1/(m+1) of the real interval apart (8.1 ms), but a fixed 165 Hz display shows a frame
+only every 6.06 ms, so each one waits for the next refresh: the +- 2.2 ms is that grid, and it reads
+as judder. Variable refresh removes it. With vsync on, real fps times the multiplier must stay below
+the refresh rate (41 real fps at 4x, 55 at 3x, 82 at 2x on 165 Hz), or FIFO pushes back, frames queue
+and latency grows. "queued 16.7 ms" in the same line is a real frame waiting for the present thread,
+which paces the previous frame's generated frames before it evaluates the next: latency, not image
+quality, and not changed here.
+
+### Diagnostics
+
+Frame Generation page of the config screen (all need a mode other than Off, in a world):
+
+- "Show FG input": Motion, Depth, GUI or Without GUI replaces the game frame with that input exactly as
+  DLSS-G gets it (no generated frames while it shows).
+  - Motion: black is still. Hue is the direction of the vector (red: the pixel was further right in
+    the previous frame, cyan: left, green: lower, violet: higher), brightness `log2(1 + pixels) / 6`
+    (full at 63 render pixels). A camera turn must tint the whole screen in one hue up to every edge;
+    walking forward gives a colour wheel around the centre.
+  - Depth: white at the camera, black 4096 blocks away, the sky dark blue. Edges must line up with the
+    game image.
+  - GUI: only the HUD on black. Without GUI: the game without the HUD.
+- "Check FG inputs": once a second 64 texels of the depth and motion images are read back and the
+  motion is compared with what `clipToPrevClip` predicts for a static point at that depth. The
+  "Frame generation inputs" line (config screen, Status page, log every 10 s) then ends in
+  `matrix check: ... N % within 1 px: ok` while the camera moves over terrain. Moving entities and
+  water lower the share; "MISMATCH" means motion and matrices disagree.
+- "Frame generation inputs" always shows the sizes, `mvecScale`, jitter, near, far, FOV and aspect.
+- "FG motion scale 1 / size (0.9.0)": the old `mvecScale`, to compare.
+- NGX's own overlay: `__NGX_SHOW_INDICATOR=1` in the environment makes the development library print
+  its version, the output and motion sizes and whether HUD-less and UI arrived.
+
 ## Milestones
 
 All three are built and pass the offline harness (`gradlew runHarness`, `FrameGenTest`), which drives the
@@ -194,6 +306,15 @@ game:
 - 2x, 3x, 4x: the Status line "Frame generation" (presented and real rate, interval spread), latency on
   mouse flicks, the HUD, chat and F3 text, menus opening and closing, fast camera turns, and artefacts
   around foliage, water and particles.
+- After the input fixes ("Input audit"): install the jar and the shim together (the jar refuses a shim
+  whose frame generation ABI is not 3). Start with 2x, standing on open terrain.
+  1. "Check FG inputs" on, turn and strafe: the inputs line must say `ok`.
+  2. "Show FG input" Motion and Depth: the checks under "Diagnostics".
+  3. Views off, 2x: turn slowly, then fast; walk past a near block. Look at the middle of the screen
+     first, then the left and right edges.
+  4. If the picture tears apart whenever the camera moves, turn "FG motion scale 1 / size (0.9.0)" on
+     and compare; report which one is right.
+  5. 4x at the same spot, then with vsync off and on.
 
 ## Risks
 
@@ -202,9 +323,12 @@ game:
   with `javap`; if the swap hook does not apply, frame generation stops itself with a status line.
 - Presenting Vulkan on the window that holds the GL context worked in the harness; whether GL presents
   cleanly again after frame generation is turned off in game is not tested.
-- The DLSS-G conventions the mod relies on: motion normalised by `1 / render size`, depth from the
-  unjittered projection mapped to [0, 1], `jitterOffset` in render pixels, row-major matrices for row
-  vectors, upright images. Debug toggles exist for motion X/Y, clip Y and the jitter.
+- The DLSS-G conventions the mod relies on: motion in pixels of the motion image (`mvecScale` 1), depth
+  from the unjittered projection mapped to [0, 1], `jitterOffset` in render pixels, row-major matrices
+  for row vectors, upright images. Debug toggles exist for the motion scale, motion X/Y, clip Y and the
+  jitter. `jitterOffset`'s unit is not settled for NGX (the header's comment says clip space, the guide
+  gives none; the mod sends render pixels); it is at most half a render pixel, and "Send FG jitter" off
+  sends zero.
 - Translucent UI (chat background, hotbar) is treated as opaque UI, so the scene under it updates at the
   real frame rate.
 - Effects drawn after the pack's final pass that have no motion (Physics Mod smoke and fire) move with

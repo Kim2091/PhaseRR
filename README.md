@@ -196,8 +196,30 @@ Mod Menu -> PhaseRR -> Frame Generation: "DLSS Frame Generation" Off (default), 
 3x or 4x. It needs DLSS-RR running and `nvngx_dlssg.dll` in the DLL folder (the SDK's `rel` copy has no
 watermark). While it is on, the mod presents through its own Vulkan swapchain and DLSS-G generates frames
 between the pack's real frames; menus pass through. "Present only" uses the same path without generated
-frames, to compare pacing and input feel with Off. Status shows "Frame generation" and "Frame generation
-support". See `docs/FRAME-GENERATION.md`.
+frames, to compare pacing and input feel with Off. Status shows "Frame generation", "Frame generation
+support" and "Frame generation inputs". See `docs/FRAME-GENERATION.md`.
+
+Getting a good picture out of it:
+
+- Base frame rate. Generated frames are interpolated between two real frames, so what they can show
+  depends on how far the image moves between those. As a rule of thumb: around 30 real fps, fast turns
+  smear at the screen edges (most on ultrawide displays) and behind near objects whatever the settings;
+  aim for 40 real fps or more, and 60 is comfortable. Lower the RR mode (Performance) or the pack's
+  settings before raising the multiplier.
+- Multiplier. Start with 2x. At 3x and 4x two of three and three of four displayed frames are
+  generated, so interpolation errors are on screen more of the time; use them when the real rate is
+  already 40 fps or more and the display is fast enough to show the result.
+- Vsync and refresh rate. Use a variable refresh rate display mode if you have one: generated frames
+  are paced evenly, and a fixed-rate display can only show them on its own grid, which reads as judder
+  (at 4x from 31 fps on a fixed 165 Hz display the present interval wavers by +- 2 ms). With vsync on,
+  keep real fps times the multiplier below the refresh rate (on 165 Hz: 82 fps at 2x, 55 at 3x, 41 at
+  4x), with Minecraft's frame limiter if needed; above it frames queue up and input lags. Vsync off
+  avoids the queue and tears instead on a fixed-rate display.
+- Latency. Frame generation holds each real frame back by most of a frame interval and there is no
+  Reflex on this path, so input feels like the real frame rate at best.
+- The jar and the shim must come from the same build; the Status line says so when they do not.
+- If generated frames look wrong, the Frame Generation page has "Show FG input" and "Check FG inputs"
+  (`docs/FRAME-GENERATION.md`, "Diagnostics").
 
 On Linux the swapchain goes where SDL's window lives:
 

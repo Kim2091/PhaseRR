@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Frame generation image quality (`docs/FRAME-GENERATION.md`, "Input audit"). Not yet confirmed in game.
+
+- DLSS-G is created with the size of its depth and motion inputs. The SDK's Vulkan helper
+  `NGX_VK_CREATE_DLSSG` does not pass `RenderWidth`/`RenderHeight` on, so the shim now sets
+  `DLSSG.InternalWidth`, `DLSSG.InternalHeight` and `DLSSG.DynamicResolution` itself. Before, DLSS-G did
+  not know its guides were smaller than the backbuffer (1720x720 for 3440x1440 at RR Performance).
+- `mvecScale` is 1: the motion image is in pixels, as the DLSS-FG guide requires. 0.9.0 sent
+  `1 / render size`, which left DLSS-G with almost no engine motion. Debug option
+  "FG motion scale 1 / size (0.9.0)" sends the old value for comparison.
+- The jitter's Y is negated for DLSS-G's upright images.
+- DLSS-G resets whenever RR's history resets (new Iris pipeline or pass list).
+- Debug options on the Frame Generation page: "Show FG input" (Motion, Depth, GUI, Without GUI) shows
+  an input as DLSS-G gets it; "Check FG inputs" compares the motion image with the camera matrices once
+  a second. A "Frame generation inputs" status line lists what DLSS-G is handed.
+- The frame generation shim interface is version 3 (no struct changed; the jar refuses a shim without the
+  create fix and says which file to replace). Ray Reconstruction's shim interface is unchanged.
+- Offline harness: `FgInputCheck`, a CPU check of frame generation's motion, depth and matrix
+  conventions (also runs alone, without a GPU).
+
 ## 0.9.0
 
 - Linux support, for DLSS Ray Reconstruction and DLSS Frame Generation. The shim builds on Linux as
