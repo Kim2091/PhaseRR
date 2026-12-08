@@ -85,6 +85,16 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
   short: there are two image sets, the render thread waits at the start of a frame (before it renders)
   only when the set it needs is still being read, and the pacer drains a waiting frame instead of
   letting it add a frame of latency. Vulkan's `VK_NV_low_latency2` would be the next step and is not used.
+- Multi Frame Generation and vsync: the swapchain has max(3, minImageCount) images in every mode. With
+  vsync off (IMMEDIATE or MAILBOX) the m generated frames and the real frame go out at the paced times.
+  With vsync on (FIFO) the output rate (real fps x (m + 1)) must stay at or below the refresh rate: above
+  it, acquiring an image blocks until a vblank, the presents bunch up, the next real frame waits in the
+  queue, and the pacer shortens its steps and finally drops the remaining generated frames ("dropped
+  late"). More swapchain images would only add latency there, so the count does not grow with m.
+- The shim records all m evaluations in one submit and presents the first generated frame when all are
+  done. NVIDIA's guide suggests presenting the first one as soon as its own evaluation ends; at 4x that
+  would save about the time of two evaluations (the harness measured 1.5 ms of DLSS-G GPU time at 2x and
+  2.8 ms at 4x in total). Not done yet: it needs a submit and a fence per generated frame.
 - HUD and GUI: Minecraft draws the GUI after the level, into the same target. The mod copies the target
   just before `GuiRenderer.render` (the HUD-less colour), and right before the blit (the final colour). It
   then builds a UI image (colour where the two differ, alpha 1; 0 elsewhere), which satisfies DLSS-G's

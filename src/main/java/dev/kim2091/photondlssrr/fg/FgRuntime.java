@@ -447,7 +447,7 @@ public final class FgRuntime {
             previous = null;
             anchor = null;
             String note = n.lastError();
-            RrLog.info("Frame generation started: " + settings.mode() + ", swapchain " + surfaceWidth + "x"
+            RrLog.info("Frame generation started: " + modeText(settings.mode()) + ", swapchain " + surfaceWidth + "x"
                 + surfaceHeight + (note.isEmpty() ? "" : " (" + note + ")"));
             RrStatus.set(STATUS, "started" + (note.isEmpty() ? "" : " (" + note + ")"));
             return true;
@@ -501,6 +501,14 @@ public final class FgRuntime {
         return max >= 3 ? "2x, 3x and 4x" : max == 2 ? "2x and 3x" : "2x only";
     }
 
+    /** The configured mode, and the mode that runs when the GPU's MultiFrameCountMax is lower. */
+    private String modeText(FgMode mode) {
+        if (mode.generated > multiFrameMax) {
+            return mode + " (runs as " + (multiFrameMax + 1) + "x, the GPU's maximum)";
+        }
+        return mode.toString();
+    }
+
     private void report(int generated) {
         long now = System.nanoTime();
         if (now - lastStatusNanos < 1_000_000_000L) {
@@ -513,7 +521,7 @@ public final class FgRuntime {
             "%s: presented %.1f fps (real %.1f, generated %.1f), interval %.2f ms +- %.2f, DLSS-G GPU %.2f ms, "
                 + "ready %.1f ms after submit (queued %.1f), %d generated per real frame%s, dropped late %d, dropped by DLSS-G %d, "
                 + "%s on the %s window, max %s",
-            settings.mode(), st[0], st[1], st[2], st[3], st[4], st[5], st[11], st[12], (int) st[8],
+            modeText(settings.mode()), st[0], st[1], st[2], st[3], st[4], st[5], st[11], st[12], (int) st[8],
             generated == 0 ? " (passing through: menu, no RR guides or Present only)" : "", (long) st[6],
             (long) st[10], mode, st[7] != 0 ? "child" : "game", maxText(multiFrameMax));
         RrStatus.setQuiet(STATUS, text);

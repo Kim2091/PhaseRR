@@ -94,7 +94,7 @@ public final class Harness {
         rt.configure(settings, 20);
         int fgFrames = Integer.getInteger("photondlssrr.harness.fgFrames", 150);
         boolean fg = true;
-        for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X4}) {
+        for (FgMode mode : new FgMode[] {FgMode.PRESENT_ONLY, FgMode.X2, FgMode.X3, FgMode.X4}) {
             FrameGenTest.Result r = FrameGenTest.run(rt, window, mode, 1920, 1080, 0.5f, fgFrames);
             System.out.println(r.summary());
             fg &= r.pass();

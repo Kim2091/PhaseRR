@@ -217,6 +217,13 @@ between the pack's real frames; menus pass through. "Present only" uses the same
 frames, to compare pacing and input feel with Off. Status shows "Frame generation" and "Frame generation
 support". See `docs/FRAME-GENERATION.md`.
 
+GPU: 2x needs an RTX 40-series GPU or newer; 3x and 4x (Multi Frame Generation) need an RTX 50-series GPU
+(NVIDIA's DLSS-FG Programming Guide). The mod reads `MultiFrameCountMax` from NGX at start: a mode above
+the GPU's maximum runs at that maximum, and the "Frame generation" status line names the mode that runs
+(for example "X4 (runs as 2x, the GPU's maximum)"). With vsync on, pick a mode whose output rate (real fps
+times 2, 3 or 4) stays at or below the monitor's refresh rate; above it the swapchain holds frames back
+and generated frames are dropped.
+
 On Linux the swapchain goes where SDL's window lives:
 
 - X11: on the game window, or on a child X11 window over it (window mode Automatic, Game window or Child

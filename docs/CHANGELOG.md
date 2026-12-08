@@ -11,6 +11,16 @@
   unchanged.
 - Harness: a real-frame run with preset E, and a fix for a duplicate variable in `VulkanHarness` that
   stopped the harness source set compiling.
+- Frame generation: when 3x or 4x is set on a GPU whose `MultiFrameCountMax` is lower (RTX 40-series:
+  2x only), the "Frame generation" status line and the start log name the mode that runs, for example
+  "X4 (runs as 2x, the GPU's maximum)". Behaviour is unchanged: the mode was already capped there.
+- The README states the GPU requirements (RTX 40-series for 2x, RTX 50-series for 3x and 4x) and the
+  vsync caveat for Multi Frame Generation; the mode tooltip says the same.
+- Harness: `FrameGenTest` also runs 3x, and checks the multi-frame count query: a generating mode fails
+  when NGX reports no `MultiFrameCountMax`, or when it does not generate min(mode, maximum) frames per
+  real frame.
+- No shim change: `fg_start_info` stays ABI 2, and `rr_shim.dll` / `librr_shim.so` from 0.9.0 keep
+  working.
 
 ## 0.9.0
 

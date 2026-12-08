@@ -78,7 +78,7 @@
   "phaserr.config.guide_pass.tooltip": "Pass that must run before the hook pass to write the RR guides. Default composite3_a. Without it RR stays off (DLSS-RR off in the pack, or another dimension).",
   "phaserr.config.fg": "Frame Generation",
   "phaserr.config.fg.mode": "DLSS Frame Generation",
-  "phaserr.config.fg.mode.tooltip": "Off: Minecraft presents as usual. Present only: the mod presents every frame through its own Vulkan swapchain, without generated frames (to compare pacing and input feel). 2x, 3x, 4x: DLSS-G generates 1, 2 or 3 frames between real frames. Needs DLSS-RR running and nvngx_dlssg.dll (libnvidia-ngx-dlssg.so.<version> on Linux) in the DLL folder. Menus pass through. Support: %s",
+  "phaserr.config.fg.mode.tooltip": "Off: Minecraft presents as usual. Present only: the mod presents every frame through its own Vulkan swapchain, without generated frames (to compare pacing and input feel). 2x, 3x, 4x: DLSS-G generates 1, 2 or 3 frames between real frames. 2x needs an RTX 40-series GPU or newer, 3x and 4x an RTX 50-series GPU; a mode above the GPU's maximum runs at that maximum (the status line says so). With vsync on, keep real fps times the mode at or below the refresh rate. Needs DLSS-RR running and nvngx_dlssg.dll (libnvidia-ngx-dlssg.so.<version> on Linux) in the DLL folder. Menus pass through. Support: %s",
   "phaserr.config.fg.mode.off": "Off",
   "phaserr.config.fg.mode.present_only": "Present only",
   "phaserr.config.fg.mode.x2": "2x",
