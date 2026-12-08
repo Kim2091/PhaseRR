@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Entity motion covers the first-person hand pass: the arms and held items are tracked under their own
-  key while `GameRenderer.renderItemInHand` runs, with the delta taken in view space
-  (D = R^-1 * V_prev * V_now^-1 * R, V = R * pose), so swings, the view bob, eating and drawing a bow get
-  motion vectors. A pack projects both ends through the hand's own matrices.
+- Entity motion covers the first-person hand: the arms and held items are keyed while
+  `FirstPersonHandsAndItemsRenderer.submitHandsWithItems` runs (the game's and Iris's hand passes), and their
+  delta is taken in view space with the hand pass's model-view MV (D = MV^-1 * V_prev * V_now^-1 * MV,
+  V = MV * pose), so swings, attacks, eating and drawing a bow get motion vectors. A pack projects both
+  ends through the hand's own matrices. The view bob, which Iris puts into the hand projection, is not
+  in it. Item numbering runs on through the frame, since Iris submits the hand twice.
 - Block model submits (a minecart's block, TNT minecarts, the block an enderman holds) and custom geometry
   submits (experience orbs, the fishing line, guardian beams, paintings) get their pose delta as their
   group is built; custom submits carried a number before but nothing set their delta.

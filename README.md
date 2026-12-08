@@ -286,10 +286,14 @@ part's first visible frame. A part whose origin moved 16 blocks or more since th
 has no history; up to 0.9.0 the test was the delta's translation, which also held the part's turn about
 the camera and dropped turning parts more than about 30 blocks away.
 
-In the hand pass the arms and items are posed with the inverse of the view rotation R (and the view bob)
-and drawn with the hand projection and R as the model-view, so their delta is taken in view space and
-turned back: D = R^-1 * V_prev * V_now^-1 * R with V = R * pose. A pack reads it like any other vertex and
-projects both ends with the hand's own matrices, without the camera delta.
+The hand's arms and items are keyed while `FirstPersonHandsAndItemsRenderer.submitHandsWithItems` runs,
+which both the game's hand pass and Iris's (solid and translucent) call. They are drawn with a model-view
+matrix MV of their own: the view rotation in the game's pass, which poses the hand with its inverse, and
+about the identity in Iris's. The delta is taken in view space and turned back, D = MV^-1 * V_prev *
+V_now^-1 * MV with V = MV * pose, with no camera move. A pack reads it like any other vertex and projects
+both ends with the hand's own matrices, without the camera delta. Swings, attacks, eating, drawing a bow
+and equipping are in the poses and get motion; Iris puts the view bob into the hand's projection matrix,
+which has no previous value, so the bob stays out of the motion.
 
 Cost: the attribute makes Iris's ENTITY vertex 72 bytes instead of 56 (+16 bytes per entity vertex in
 every entity buffer, the shadow pass included, whether or not RR runs). On the CPU, each tracked part or

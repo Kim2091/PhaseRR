@@ -21,7 +21,7 @@
     "BlockModelSubmitMixin",
     "BlockModelFeatureRendererMixin",
     "CustomFeatureRendererMixin",
-    "GameRendererHandMixin",
+    "FirstPersonHandsAndItemsRendererMixin",
     "LevelRendererMixin",
     "ShaderCreatorMixin",
     "CompositeRendererMixin",

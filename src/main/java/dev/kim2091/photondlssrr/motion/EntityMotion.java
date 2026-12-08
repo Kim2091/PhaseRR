@@ -1,5 +1,6 @@
 package dev.kim2091.photondlssrr.motion;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormatElement;
 
@@ -79,9 +80,14 @@ public final class EntityMotion {
     private static final Matrix4f DELTA = new Matrix4f();
     private static final Matrix4f SCRATCH = new Matrix4f();
     private static final Matrix4f VIEW_POSE = new Matrix4f();
-    /** The hand pass is running: its submits are tracked although the level pass is over. */
+    /** The hand's submits are being made: they are tracked whatever pass Iris is in. */
     private static boolean handPass;
-    /** The hand pass's view rotation R and its inverse. */
+    /**
+     * The next number for the hand's item, block model and custom submits: it runs on through the frame,
+     * because Iris submits the hand twice (its solid and its translucent hand pass).
+     */
+    private static int handOrdinal;
+    /** The model-view matrix the hand is drawn with, and its inverse. */
     private static final Matrix4f HAND_VIEW = new Matrix4f();
     private static final Matrix4f HAND_VIEW_INVERSE = new Matrix4f();
     private static final Long2ObjectOpenHashMap<PartHistory> HISTORY = new Long2ObjectOpenHashMap<>(2048);
@@ -147,6 +153,7 @@ public final class EntityMotion {
         renderKey = 0;
         deltaValid = false;
         handPass = false;
+        handOrdinal = 0;
         if (!active) {
             if (!HISTORY.isEmpty()) {
                 HISTORY.clear();
@@ -200,25 +207,38 @@ public final class EntityMotion {
     }
 
     /**
-     * The first-person hand pass starts: its arms and items are submitted and drawn before
-     * {@link #endHand}, under {@link #HAND_KEY}. Their poses carry the inverse of the view rotation
-     * (and the view bob), and the pack draws them through the hand projection and R, so their delta is
-     * taken in view space (R times the pose), with no camera move, and turned back:
-     * D = R^-1 * (V_prev * V_now^-1) * R.
+     * The first-person arms and held items start being submitted, under {@link #HAND_KEY}; the game and
+     * Iris draw them later in the same frame, outside the level pass. The hand pass's model-view matrix MV
+     * (the view rotation in the game's own pass, which then poses the hand with its inverse; the identity
+     * in Iris's, which puts the view bob into the hand projection instead) is applied by the pack after the
+     * delta, so the delta is taken in view space and turned back: D = MV^-1 * V_prev * V_now^-1 * MV with
+     * V = MV * pose, and no camera move. The view bob in Iris's hand projection has no previous value and
+     * stays out of the motion.
      */
-    public static void beginHand(Matrix4fc viewRotation) {
-        handPass = active && viewRotation != null;
-        if (handPass) {
-            HAND_VIEW.set(viewRotation);
-            HAND_VIEW_INVERSE.set(viewRotation).invert();
+    public static void beginHand() {
+        handPass = active;
+        if (active) {
+            // Iris may draw the hand before the level's entities: the tag is this frame's either way.
+            tag = 2.0f + (SystemTimeUniforms.COUNTER.getAsInt() & 255);
         }
         beginKey(handPass ? HAND_KEY : 0);
+        if (handPass) {
+            ordinal = handOrdinal;
+        }
     }
 
-    /** The hand pass has returned. */
+    /** The hand's submits are made. */
     public static void endHand() {
+        if (handPass) {
+            handOrdinal = ordinal;
+        }
         endKey();
         handPass = false;
+    }
+
+    /** Whether a submit made under {@code key} is tracked while it is built. */
+    private static boolean trackingAtBuild(long key) {
+        return key == HAND_KEY ? active && !ShadowRenderer.ACTIVE : tracking();
     }
 
     /** Stores {@code pose} as the pose of history {@code id} this frame and sets the delta from it. */
@@ -227,6 +247,11 @@ public final class EntityMotion {
         if (key != HAND_KEY) {
             return h.update(frame, pose, camDx, camDy, camDz, DELTA, SCRATCH);
         }
+        HAND_VIEW.set(RenderSystem.getModelViewStack());
+        if (Math.abs(HAND_VIEW.determinant()) < PartHistory.MIN_DETERMINANT) {
+            return false;
+        }
+        HAND_VIEW_INVERSE.set(HAND_VIEW).invert();
         VIEW_POSE.set(HAND_VIEW).mul(pose);
         if (!h.update(frame, VIEW_POSE, 0.0f, 0.0f, 0.0f, DELTA, SCRATCH)) {
             return false;
@@ -274,7 +299,7 @@ public final class EntityMotion {
 
     /** A model submit made under {@code key} starts building its vertices. */
     public static void beginSubmit(long key) {
-        renderKey = key != 0 && tracking() ? key : 0;
+        renderKey = key != 0 && trackingAtBuild(key) ? key : 0;
         deltaValid = false;
     }
 
@@ -286,7 +311,7 @@ public final class EntityMotion {
 
     /** A model part is about to write its vertices, posed by {@code pose}. */
     public static void onPart(Object part, Matrix4fc pose) {
-        if (renderKey == 0 || !tracking()) {
+        if (renderKey == 0 || !trackingAtBuild(renderKey)) {
             deltaValid = false;
             return;
         }
@@ -306,7 +331,7 @@ public final class EntityMotion {
      * writes its vertices.
      */
     public static void beginPose(long key, int ordinal, Matrix4fc pose) {
-        if (key == 0 || ordinal < 0 || !tracking()) {
+        if (key == 0 || ordinal < 0 || !trackingAtBuild(key)) {
             deltaValid = false;
             return;
         }
