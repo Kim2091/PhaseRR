@@ -216,10 +216,11 @@ public final class FgVkRuntime {
     /**
      * Iris's composite hook, right after DLSS-RR was recorded into cmd: the pack's guide buffer (SSBO 9,
      * motion and linear depth at render size) belongs to this frame. jx, jy are the jitter in render pixels as
-     * the OpenGL path hands it over.
+     * the OpenGL path hands it over. reset is true when RR's history resets this frame (a new pipeline, a new
+     * render size, a teleport): a scene change for DLSS-G too.
      */
     public void onRrFrame(VkRrDevice device, VkCommandBuffer cmd, long guideBuffer, int renderWidth,
-                          int renderHeight, CameraView view, float jx, float jy) {
+                          int renderHeight, CameraView view, float jx, float jy, boolean reset) {
         dev = device;
         if (!started || !slotOpen || !acquireSkipped || view == null || failure != null) {
             return;
@@ -234,6 +235,9 @@ public final class FgVkRuntime {
             passes.guides(cmd, frameIndex % SLOTS, guideBuffer, slot.depth, slot.motionScratch, slot.motion, p[10],
                 p[14], s.invertMotionX() ? -1f : 1f, s.invertMotionY() ? 1f : -1f);
             current = view;
+            if (reset) {
+                resetNext = true;
+            }
             jitterX = jx;
             jitterY = jy;
             haveGuides = true;
@@ -307,10 +311,9 @@ public final class FgVkRuntime {
                 }
                 FgMatrices.fill(f, current, previous == null ? current : previous, anchor, s.flipClipY());
                 f.reset = reset;
-                f.jitterX = s.sendJitter() ? jitterX : 0.0f;
-                f.jitterY = s.sendJitter() ? jitterY : 0.0f;
-                f.mvecScaleX = 1.0f / slot.motion.width;
-                f.mvecScaleY = 1.0f / slot.motion.height;
+                // The OpenGL path's rules: motion in pixels (scale 1, or 1 / size with the debug toggle) and the
+                // jitter's Y negated, as the guides pass stores the images upright like FgGl's.
+                FgMatrices.fillMotion(f, s, slot.motion.width, slot.motion.height, jitterX, jitterY);
             } else {
                 f.reset = true;
             }

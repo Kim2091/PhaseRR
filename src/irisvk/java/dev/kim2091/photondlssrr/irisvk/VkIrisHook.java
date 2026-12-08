@@ -183,7 +183,8 @@ public final class VkIrisHook {
                 float jx = RrRuntime.r2(RrRuntime.JITTER_A_X, frameCounter);
                 float jy = RrRuntime.r2(RrRuntime.JITTER_A_Y, frameCounter);
                 FgVkRuntime.get().onRrFrame(device(), cmd, vk(motionBuf), renderW, renderH, req.view(),
-                    s.invertJitterX() ? -0.5f * jx : 0.5f * jx, s.invertJitterY() ? -0.5f * jy : 0.5f * jy);
+                    s.invertJitterX() ? -0.5f * jx : 0.5f * jx, s.invertJitterY() ? -0.5f * jy : 0.5f * jy,
+                    req.reset());
                 backend.sync(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR, VK_ACCESS_2_MEMORY_READ_BIT_KHR,
                     VK_ACCESS_2_MEMORY_WRITE_BIT_KHR);
                 backend.resetBindings();
