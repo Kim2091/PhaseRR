@@ -6,6 +6,7 @@ import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.rr.CameraView;
+import dev.kim2091.photondlssrr.rr.PresetChoice;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrMatrices;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
@@ -31,6 +32,7 @@ public final class VkRrRuntime {
     private boolean ngxReady;
     private String ngxProblem;
     private VkRrFrame frame;
+    private final PresetChoice presets = new PresetChoice();
     /** A frame that failed while recording; the command buffer still refers to it until it is submitted. */
     private VkRrFrame retired;
     private double[] anchor;
@@ -109,10 +111,11 @@ public final class VkRrRuntime {
             bypassedLastFrame = false;
             if (frame == null || frame.renderWidth != req.renderWidth() || frame.renderHeight != req.renderHeight()
                 || frame.outputWidth != req.outputWidth() || frame.outputHeight != req.outputHeight()
-                || frame.mode != mode.ngx) {
+                || frame.mode != mode.ngx || presets.changed(s.preset())) {
                 closeFrame();
                 frame = new VkRrFrame(device, ngx, req.renderWidth(), req.renderHeight(), req.outputWidth(),
-                    req.outputHeight(), mode.ngx);
+                    req.outputHeight(), mode.ngx, presets.toTry(s.preset()));
+                presets.created(s.preset(), frame.preset, frame.presetFallback);
                 reset = true;
                 describeFrame(mode);
             }
@@ -273,8 +276,9 @@ public final class VkRrRuntime {
         } catch (RuntimeException ignored) {
         }
         RrStatus.set("RR feature", String.format(Locale.ROOT,
-            "%s, render %dx%d -> output %dx%d, preset Default%s; VRAM: NGX %s, RR images %.1f MB (Vulkan backend)",
-            mode, frame.renderWidth, frame.renderHeight, frame.outputWidth, frame.outputHeight, range,
+            "%s, render %dx%d -> output %dx%d, preset %s%s; VRAM: NGX %s, RR images %.1f MB (Vulkan backend)",
+            mode, frame.renderWidth, frame.renderHeight, frame.outputWidth, frame.outputHeight,
+            presets.describe(), range,
             ngxBytes > 0 ? String.format(Locale.ROOT, "%.1f MB", ngxBytes / 1048576.0) : "n/a",
             frame.imageBytes() / 1048576.0));
     }

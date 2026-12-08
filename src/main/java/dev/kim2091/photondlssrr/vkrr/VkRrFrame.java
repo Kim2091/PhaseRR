@@ -3,6 +3,8 @@ package dev.kim2091.photondlssrr.vkrr;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
 
+import dev.kim2091.photondlssrr.core.RrLog;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrTiming;
@@ -45,6 +47,11 @@ public final class VkRrFrame implements AutoCloseable {
     public final int outputWidth;
     public final int outputHeight;
     public final int mode;
+    /** The preset asked for, and the one the feature was created with: Default after a fallback. */
+    public final RrPreset requestedPreset;
+    public final RrPreset preset;
+    /** Why the requested preset was dropped for Default, or null. */
+    public final String presetFallback;
 
     private final List<DeviceImage> images = new ArrayList<>();
     private final DeviceImage color;
@@ -65,7 +72,7 @@ public final class VkRrFrame implements AutoCloseable {
     private final RrTiming timing = new RrTiming(240);
 
     public VkRrFrame(VkRrDevice dev, Ngx ngx, int renderWidth, int renderHeight, int outputWidth, int outputHeight,
-                     int mode) {
+                     int mode, RrPreset requestedPreset) {
         this.dev = dev;
         this.ngx = ngx;
         this.renderWidth = renderWidth;
@@ -73,6 +80,9 @@ public final class VkRrFrame implements AutoCloseable {
         this.outputWidth = outputWidth;
         this.outputHeight = outputHeight;
         this.mode = mode;
+        this.requestedPreset = requestedPreset;
+        RrPreset used = requestedPreset;
+        String fallback = null;
         try {
             color = add(new DeviceImage(dev, "rr-color", DeviceImage.RGBA16F, renderWidth, renderHeight));
             normals = add(new DeviceImage(dev, "rr-normals", DeviceImage.RGBA16F, renderWidth, renderHeight));
@@ -112,13 +122,28 @@ public final class VkRrFrame implements AutoCloseable {
                         null, null, b);
                 }
             });
-            dev.submitOnce(cmd -> ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode,
-                Ngx.PRESET_DEFAULT, true, false));
+            try {
+                dev.submitOnce(cmd -> ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight,
+                    mode, requestedPreset.ngx, true, false));
+            } catch (RuntimeException e) {
+                if (requestedPreset == RrPreset.DEFAULT) {
+                    throw e;
+                }
+                fallback = e.getMessage();
+                RrLog.warn("NGX did not create DLSS-RR with preset " + requestedPreset.label + " (" + fallback
+                    + "); creating it with preset Default instead (Vulkan backend)");
+                ngx.drainLog();
+                used = RrPreset.DEFAULT;
+                dev.submitOnce(cmd -> ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight,
+                    mode, RrPreset.DEFAULT.ngx, true, false));
+            }
             featureCreated = true;
         } catch (RuntimeException e) {
             close();
             throw e;
         }
+        preset = used;
+        presetFallback = fallback;
     }
 
     private DeviceImage add(DeviceImage img) {
