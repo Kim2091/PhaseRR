@@ -2,7 +2,24 @@
 
 ## Unreleased
 
-Frame generation image quality (`docs/FRAME-GENERATION.md`, "Input audit"). Not yet confirmed in game.
+### Shim interfaces
+
+Install the jar and the shim (`librr_shim.so` / `rr_shim.dll`) from the same build.
+
+- Frame generation ABI 4 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): DLSS-G is created with the
+  size of its depth and motion (below), and `fg_start_info.reserved` became `flags`, with
+  `FG_START_NATIVE_IMAGES` for the Vulkan backend. No struct changed size (`fg_start_info` is 104 bytes,
+  `fg_frame` 528). ABI 3 was used by two unreleased test builds for one change each and is refused.
+  - OpenGL backend: runs on ABI 4, and on 0.9.0's shim (ABI 2) without the create fix; the log and the
+    "Frame generation" status line then say that DLSS-G is created without its internal size.
+  - Vulkan backend: needs ABI 4 and says so on the status line and in chat when another is installed.
+- Ray Reconstruction ABI 4 (`RR_SHIM_ABI_VERSION`, `Ngx.ABI_VERSION`): `rr_inputs` ends with the
+  bias-current-colour mask (480 bytes). The jar still loads ABI 3 shims (0.9.0's) and then leaves the mask
+  unbound; an ABI 4 shim needs this jar.
+
+### Frame generation image quality
+
+See `docs/FRAME-GENERATION.md`, "Input audit". Not yet confirmed in game. Both backends unless noted.
 
 - DLSS-G is created with the size of its depth and motion inputs. The SDK's Vulkan helper
   `NGX_VK_CREATE_DLSSG` does not pass `RenderWidth`/`RenderHeight` on, so the shim now sets
@@ -13,44 +30,53 @@ Frame generation image quality (`docs/FRAME-GENERATION.md`, "Input audit"). Not 
   "FG motion scale 1 / size (0.9.0)" sends the old value for comparison.
 - The jitter's Y is negated for DLSS-G's upright images.
 - DLSS-G resets whenever RR's history resets (new Iris pipeline or pass list).
-- Debug options on the Frame Generation page: "Show FG input" (Motion, Depth, GUI, Without GUI) shows
-  an input as DLSS-G gets it; "Check FG inputs" compares the motion image with the camera matrices once
-  a second. A "Frame generation inputs" status line lists what DLSS-G is handed.
-- The frame generation shim interface is version 3 (no struct changed; the jar refuses a shim without the
-  create fix and says which file to replace). Ray Reconstruction's shim interface is unchanged.
+- Debug options on the Frame Generation page (OpenGL backend only; on Vulkan they do nothing): "Show FG
+  input" (Motion, Depth, GUI, Without GUI) shows an input as DLSS-G gets it; "Check FG inputs" compares the
+  motion image with the camera matrices once a second. A "Frame generation inputs" status line lists what
+  DLSS-G is handed.
 - Offline harness: `FgInputCheck`, a CPU check of frame generation's motion, depth and matrix
   conventions (also runs alone, without a GPU).
+
+### Frame generation on the Vulkan backend
+
+- DLSS Frame Generation (2x, and 3x and 4x multi frame generation) on Minecraft's Vulkan backend with
+  Iris 1.12. Not tested on a GPU yet. The shim presents from an extra queue the mod adds to Minecraft's
+  graphics queue family, on a child window (X11, Windows) or subsurface (Wayland) over the game window;
+  Minecraft's own swapchain stays idle while it runs. DLSS-G's inputs are built in Minecraft's command
+  buffers on its own device, so nothing is shared between APIs. Motion scale, jitter and reset follow the
+  OpenGL path's rules above.
+- When frame generation is on but cannot run, the reason shows once in game (a toast and a chat line), not
+  only on the Mod Menu status line. A wait for the first DLSS-RR frame shows only after 15 s in a world.
+
+### Multi Frame Generation
+
+- When 3x or 4x is set on a GPU whose `MultiFrameCountMax` is lower (RTX 40-series: 2x only), the "Frame
+  generation" status line and the start log name the mode that runs, for example "X4 (runs as 2x, the
+  GPU's maximum)". Behaviour is unchanged: the mode was already capped there.
+- The README states the GPU requirements (RTX 40-series for 2x, RTX 50-series for 3x and 4x) and the
+  vsync caveat for Multi Frame Generation; the mode tooltip says the same.
+- Harness: `FrameGenTest` also runs 3x, and checks the multi-frame count query: a generating mode fails
+  when NGX reports no `MultiFrameCountMax`, or when it does not generate min(mode, maximum) frames per
+  real frame.
+
+### Ray Reconstruction
 
 - RR preset choice: General > RR preset (`rrPreset` in `config/phaserr.json`) picks the Ray
   Reconstruction render preset: Default, D, E or F, the presets NGX SDK 310.9.16 lists for Ray
   Reconstruction. Default stays the default, so existing configs keep their behaviour. Both backends pass
   it at feature creation, and changing it re-creates the feature on the next frame. If NGX will not create
   the feature with the chosen preset, the mod falls back to Default once and says so in the log and in
-  Status. The new "RR preset" status line, and the "RR feature" line, show the preset in use. The shim is
-  unchanged.
-- Harness: a real-frame run with preset E, and a fix for a duplicate variable in `VulkanHarness` that
-  stopped the harness source set compiling.
-- Frame generation: when 3x or 4x is set on a GPU whose `MultiFrameCountMax` is lower (RTX 40-series:
-  2x only), the "Frame generation" status line and the start log name the mode that runs, for example
-  "X4 (runs as 2x, the GPU's maximum)". Behaviour is unchanged: the mode was already capped there.
-- The README states the GPU requirements (RTX 40-series for 2x, RTX 50-series for 3x and 4x) and the
-  vsync caveat for Multi Frame Generation; the mode tooltip says the same.
-- Harness: `FrameGenTest` also runs 3x, and checks the multi-frame count query: a generating mode fails
-  when NGX reports no `MultiFrameCountMax`, or when it does not generate min(mode, maximum) frames per
-  real frame.
-- No shim change: `fg_start_info` stays ABI 2, and `rr_shim.dll` / `librr_shim.so` from 0.9.0 keep
-  working.
+  Status. The new "RR preset" status line, and the "RR feature" line, show the preset in use.
+- Changed-surface mask: a pack whose SSBO 9 has 16 or more bytes per pixel gives a fourth plane, a mask of
+  pixels whose surface is new this frame (Phase Shaders' Changed Surfaces: blocks placed or broken, doors,
+  trapdoors and gates switched). The mod uploads it like the hit distance and binds it as NGX's
+  `pInBiasCurrentColorMask` on Iris 1.11.7, Iris 1.12 on OpenGL and Iris 1.12 on Vulkan. A 12-byte SSBO 9
+  leaves it unbound. Config (General): "Changed-surface mask" (on). Status: "Changed-surface mask".
+  Frame generation reads only planes 0 (motion) and 1 (depth) of SSBO 9, so the extra plane does not
+  change its inputs.
 
-- DLSS Frame Generation (2x, and 3x and 4x multi frame generation) on Minecraft's Vulkan backend with
-  Iris 1.12. Not tested on a GPU yet. The shim presents from an extra queue the mod adds to Minecraft's
-  graphics queue family, on a child window (X11, Windows) or subsurface (Wayland) over the game window;
-  Minecraft's own swapchain stays idle while it runs. DLSS-G's inputs are built in Minecraft's command
-  buffers on its own device, so nothing is shared between APIs.
-- When frame generation is on but cannot run, the reason shows once in game (a toast and a chat line), not
-  only on the Mod Menu status line. A wait for the first DLSS-RR frame shows only after 15 s in a world.
-- The frame generation shim interface is now version 3 (`fg_start_info.reserved` became `flags`, with
-  `FG_START_NATIVE_IMAGES`). The OpenGL path still runs on a 0.9.0 shim (ABI 2); the Vulkan backend needs
-  the new shim and says so when the old one is installed.
+### Entity motion
+
 - Entity motion covers the first-person hand: the arms and held items are keyed while
   `FirstPersonHandsAndItemsRenderer.submitHandsWithItems` runs (the game's and Iris's hand passes), and their
   delta is taken in view space with the hand pass's model-view MV (D = MV^-1 * V_prev * V_now^-1 * MV,
@@ -63,15 +89,15 @@ Frame generation image quality (`docs/FRAME-GENERATION.md`, "Input audit"). Not 
 - The teleport test measures how far a part's origin moved (16 blocks) instead of the delta's
   translation, which also held the part's turn about the camera: a mob 100 blocks away turning 30 degrees
   had a translation of about 50 blocks and lost its motion.
-- Changed-surface mask: a pack whose SSBO 9 has 16 or more bytes per pixel gives a fourth plane, a mask of
-  pixels whose surface is new this frame (Phase Shaders' Changed Surfaces: blocks placed or broken, doors,
-  trapdoors and gates switched). The mod uploads it like the hit distance and binds it as NGX's
-  `pInBiasCurrentColorMask` on Iris 1.11.7, Iris 1.12 on OpenGL and Iris 1.12 on Vulkan. A 12-byte SSBO 9
-  leaves it unbound. Config (General): "Changed-surface mask" (on). Status: "Changed-surface mask".
-- Shim ABI 4: `rr_inputs` ends with the bias-current-colour mask (480 bytes). The jar still loads ABI 3
-  shims (0.9.0's) and then leaves the mask unbound; an ABI 4 shim needs this jar.
 - Harness: `PoseDeltaCheck` also checks a part 100 blocks away turning in place.
 - README: what entity motion tracks, the hand pass, the CPU and memory cost.
+
+### Other
+
+- Mod icon (`assets/phaserr/icon.png`, source `art/icon.svg`), named in `fabric.mod.json`.
+- README: RR runs in the Nether too; the NGX log path is written with forward slashes.
+- Harness: a real-frame run with RR preset E, and a fix for a duplicate variable in `VulkanHarness` that
+  stopped the harness source set compiling.
 
 ## 0.9.0
 

@@ -72,7 +72,20 @@ So the mod presents through its own Vulkan swapchain, from a native present thre
   driver's WSI creates a second `wp_linux_drm_syncobj_surface_v1` for a surface EGL already set one up
   for, a protocol error that kills the game's Wayland connection. libxcb and libwayland-client are loaded
   with `dlopen`. `fg_start_info` (since ABI 2) carries the window system, the `wl_display` and the logical
-  size. ABI 3 changed no struct: it marks shims that create DLSS-G with its internal size.
+  size. ABI 4 changed no struct size: it marks shims that create DLSS-G with its internal size and that
+  know `fg_start_info.flags` (`FG_START_NATIVE_IMAGES`, the Vulkan backend). ABI 3 was used by two
+  unreleased test builds for one of the two changes each, so the jar refuses it. Which shims run:
+
+  | Shim's frame generation ABI | OpenGL backend | Vulkan backend |
+  |---|---|---|
+  | 4 (this build) | runs | runs |
+  | 3 (unreleased test builds) | refused | refused |
+  | 2 (0.9.0) | runs without the create fix; log and status line warn | refused |
+  | 1 and older | refused | refused |
+
+  The 0.9.0 shim is safe on OpenGL: `fg_start_info` and `fg_frame` have the same layout, the OpenGL path
+  leaves `flags` 0 (0.9.0's `reserved`), and DLSS-G then runs as it did in 0.9.0, created without its
+  internal size (generated frames as 0.9.0's or worse, never a crash in 0.9.0's use).
 - On Linux the present thread has a 64 MiB stack, and `fg_query`, the extension queries and `fg_stop` run
   on the shim's NGX thread, because NVIDIA's Linux NGX keeps about 1 MiB on the stack.
 - Vsync follows Minecraft's option: FIFO with vsync on, IMMEDIATE (else MAILBOX, else FIFO) with it off.
@@ -277,7 +290,9 @@ Frame Generation page of the config screen (all need a mode other than Off, in a
   `matrix check: ... N % within 1 px: ok` while the camera moves over terrain. Moving entities and
   water lower the share; "MISMATCH" means motion and matrices disagree.
 - "Frame generation inputs" always shows the sizes, `mvecScale`, jitter, near, far, FOV and aspect.
-- "FG motion scale 1 / size (0.9.0)": the old `mvecScale`, to compare.
+- "FG motion scale 1 / size (0.9.0)": the old `mvecScale`, to compare. Both backends.
+- "Show FG input", "Check FG inputs" and the "Frame generation inputs" line are OpenGL-only: on the Vulkan
+  backend the two options are ignored (frames are generated as with them off) and the line is not set.
 - NGX's own overlay: `__NGX_SHOW_INDICATOR=1` in the environment makes the development library print
   its version, the output and motion sizes and whether HUD-less and UI arrived.
 
@@ -327,7 +342,7 @@ Read from the 26.3 jar with `javap -c`:
    Minecraft's count there; NVIDIA's family has 16). It is added whenever the mod is enabled, so frame
    generation can be switched on without a restart; when the family is full or the mod was off at start-up,
    the Status line says so. The images stay in that family, so there is no external memory and no queue
-   family transfer: `fg_start_info.flags = FG_START_NATIVE_IMAGES` (ABI 3) makes the present thread's
+   family transfer: `fg_start_info.flags = FG_START_NATIVE_IMAGES` (ABI 4) makes the present thread's
    barriers plain barriers instead of acquires from and releases to `VK_QUEUE_FAMILY_EXTERNAL`.
 4. Extensions: `VkNgxBoot` adds frame generation's list (`fg_instance_extensions`,
    `fg_device_extensions`: DLSS-G's NGX requirements, the WSI surface extensions, `VK_KHR_swapchain`) to
@@ -378,16 +393,29 @@ backends): a toast and a chat line "[PhaseRR] Frame generation is on but not run
 shows at once; the normal wait for the first DLSS-RR frame shows only when it lasts 15 s of game frames
 (for example a shaderpack without DLSS-RR). Saving the config shows the same reason again if it persists.
 
-### Open questions (to reconcile with the OpenGL input work)
+### Inputs shared with the OpenGL path
 
-The Vulkan path builds its inputs to the OpenGL path's conventions, so a change to those (motion scale and
-subrects, depth, matrices, HUD-less colour, reset) has to be mirrored in `FgVkPasses`/`FgVkRuntime.endFrame`:
+The Vulkan path builds its inputs to the OpenGL path's conventions, including the fixes of "Input audit":
+
+- Motion scale and jitter: `FgVkRuntime.endFrame` fills them with `FgMatrices.fillMotion`, as `FgRuntime`
+  does (`mvecScale` 1, or 1 / size with the debug option; the jitter's Y negated). `FgVkPasses.GUIDES`
+  flips the rows and applies the same `motionSign` as `FgGl.GUIDES`, so both store the images upright and
+  the negation means the same on both.
+- Reset: `VkIrisHook` passes RR's reset (new pipeline, new render size, teleport) to
+  `FgVkRuntime.onRrFrame`, which resets DLSS-G on the next frame.
+- Internal size: the shim's `ensureFeature` takes it from `fg_frame.depth`, which on Vulkan is the
+  render-size depth image, so the create fix applies unchanged.
+- SSBO 9: the guides pass reads plane 0 (motion) and plane 1 (linear depth), each `4 * w * h` bytes. The
+  hit distance (plane 2) and the changed-surface mask (plane 3) are RR's only.
+- The debug toggles (motion X/Y, clip Y, jitter, motion scale) apply to both backends; the input views and
+  the input check are OpenGL-only (see "Diagnostics").
+
+Still open, for the GPU test:
 
 - Iris 1.12 on Vulkan: whether `CapturedRenderingState`'s `gbufferProjection` is the OpenGL-style matrix
   (depth -1..1) the depth conversion assumes (`projZ`, `projW` = elements 10 and 14), or already Vulkan's.
 - Whether SSBO 9 rows are in the render targets' (OpenGL) order on Vulkan, as DLSS-RR's direct copies
   imply, so the row flip and the motion Y sign match the OpenGL path's.
-- The debug toggles (motion X/Y, clip Y, jitter) apply to both backends.
 
 ### GPU test plan
 
@@ -439,7 +467,8 @@ game:
   mouse flicks, the HUD, chat and F3 text, menus opening and closing, fast camera turns, and artefacts
   around foliage, water and particles.
 - After the input fixes ("Input audit"): install the jar and the shim together (the jar refuses a shim
-  whose frame generation ABI is not 3). Start with 2x, standing on open terrain.
+  whose frame generation ABI is not 4; on OpenGL, 0.9.0's shim still runs, with a warning, but without
+  the create fix). Start with 2x, standing on open terrain.
   1. "Check FG inputs" on, turn and strafe: the inputs line must say `ok`.
   2. "Show FG input" Motion and Depth: the checks under "Diagnostics".
   3. Views off, 2x: turn slowly, then fast; walk past a near block. Look at the middle of the screen

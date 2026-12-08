@@ -16,7 +16,7 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 | Changed-surface mask | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
 | Voxel upload | yes | not ported | not ported |
-| Frame generation | yes | yes (not tested in game) | yes, new, not tested on a GPU (shim ABI 3) |
+| Frame generation | yes | yes (not tested in game) | yes, new, not tested on a GPU (FG shim ABI 4) |
 | Debug interop tests | yes | yes | skipped |
 
 Iris 1.12 on OpenGL and entity motion vectors with Iris 1.12 are new in 0.7.0 and not tested in game yet.
@@ -191,7 +191,7 @@ With Minecraft on its Vulkan backend and the Iris 1.12 build, the mod:
 Frame generation runs on the Vulkan backend too (not tested on a GPU yet): the mod adds a queue to
 Minecraft's graphics family for its present thread, builds DLSS-G's inputs in Minecraft's own command
 buffers, skips Minecraft's swapchain acquire and present while it runs, and presents on a child surface
-over the game window. It needs the shim from the same release (frame generation ABI 3). See "Vulkan
+over the game window. It needs the shim from the same build (frame generation ABI 4). See "Vulkan
 backend" in `docs/FRAME-GENERATION.md`.
 
 Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
@@ -244,9 +244,11 @@ Getting a good picture out of it:
   avoids the queue and tears instead on a fixed-rate display.
 - Latency. Frame generation holds each real frame back by most of a frame interval and there is no
   Reflex on this path, so input feels like the real frame rate at best.
-- The jar and the shim must come from the same build; the Status line says so when they do not.
+- The jar and the shim must come from the same build; the Status line says so when they do not. On the
+  OpenGL backend 0.9.0's shim still runs, with a warning, but without the fix that tells DLSS-G the size
+  of its depth and motion; the Vulkan backend refuses it.
 - If generated frames look wrong, the Frame Generation page has "Show FG input" and "Check FG inputs"
-  (`docs/FRAME-GENERATION.md`, "Diagnostics").
+  (OpenGL backend only; `docs/FRAME-GENERATION.md`, "Diagnostics").
 
 GPU: 2x needs an RTX 40-series GPU or newer; 3x and 4x (Multi Frame Generation) need an RTX 50-series GPU
 (NVIDIA's DLSS-FG Programming Guide). The mod reads `MultiFrameCountMax` from NGX at start: a mode above
@@ -281,7 +283,7 @@ before "Hook before pass" (default `composite4`). With 8 bytes per pixel in SSBO
 hit distance and Status says "Hit distance: no". With 16 or more, plane 3 goes to RR as its
 bias-current-colour mask (`pInBiasCurrentColorMask`): where it is 1, RR takes the current colour and keeps
 no history, so a block placed or broken or a door switched does not blend its old surface in for a few
-frames. It needs the shim of ABI 4 (this version's); with an ABI 3 shim (0.9.0 and older) RR runs without
+frames. It needs the shim of RR ABI 4 (this version's); with an RR ABI 3 shim (0.9.0 and older) RR runs without
 the mask and Status says why ("Changed-surface mask: no (...)"). Config: General > Changed-surface mask.
 How strongly DLSS-RR honours the mask is not documented in the SDK headers; check it in game.
 
