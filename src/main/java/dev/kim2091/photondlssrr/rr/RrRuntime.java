@@ -476,8 +476,10 @@ public final class RrRuntime {
 
             float jx = r2(JITTER_A_X, req.frameCounter());
             float jy = r2(JITTER_A_Y, req.frameCounter());
+            boolean useChangeMask = req.hasChangeMask() && s.changeMask() && ngx.supportsChangeMask();
+            RrStatus.setIfChanged("Changed-surface mask", changeMaskStatus(req.hasChangeMask(), s, ngx, useChangeMask));
             frame.run(new RrFrame.Sources(req.colorTexture(), req.normalBuffer(), req.albedoBuffer(),
-                    req.motionDepthBuffer(), req.handshakeBuffer(), req.colorTexture(), useHitDistance),
+                    req.motionDepthBuffer(), req.handshakeBuffer(), req.colorTexture(), useHitDistance, useChangeMask),
                 new RrFrame.Params(req.frameCounter(), 0.5f * jx, 0.5f * jy, reset, frameTimeMs, worldToView,
                     viewToClip),
                 s.invertJitterX(), s.invertJitterY());
@@ -563,6 +565,20 @@ public final class RrRuntime {
             return "no (off in the config)";
         }
         return "no (Iris has not captured the camera matrices)";
+    }
+
+    /** The status line of the changed-surface mask, on both backends. */
+    public static String changeMaskStatus(boolean packHasMask, RrSettings s, Ngx ngx, boolean used) {
+        if (used) {
+            return "yes";
+        }
+        if (!packHasMask) {
+            return "no (the pack's SSBO 9 has no mask plane; it needs 16 or more bytes per pixel)";
+        }
+        if (!s.changeMask()) {
+            return "no (off in the config)";
+        }
+        return "no (" + Ngx.SHIM_NAME + " is ABI " + ngx.abiVersion() + "; the mask needs ABI 4)";
     }
 
     /** The pack's R2 jitter, frac(a * frameCounter + 0.5) * 2 - 1, in float like Iris's custom uniforms. */

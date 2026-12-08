@@ -10,7 +10,12 @@ import org.joml.Matrix4fc;
  * this frame's camera-relative space.
  */
 public final class PartHistory {
-    /** Largest translation of D, in blocks, that counts as motion rather than a teleport. */
+    /**
+     * Largest distance, in blocks, the part's origin may have moved since the last frame and count as
+     * motion rather than a teleport. It is the origin's displacement under D, not D's translation:
+     * D's translation also holds the part's turn about the camera, which grows with the distance to
+     * the camera (a mob 100 blocks away turning 30 degrees has a translation of about 50 blocks).
+     */
     static final float MAX_TRANSLATION = 16.0f;
     /** Smallest absolute determinant of M_now that is inverted. */
     static final float MIN_DETERMINANT = 1.0e-12f;
@@ -24,8 +29,8 @@ public final class PartHistory {
 
     /**
      * Stores {@code now} as the pose of {@code currentFrame} and returns whether {@code delta} now holds D.
-     * D is valid only when the stored pose is from {@code currentFrame - 1}, M_now is invertible and D's
-     * translation is under {@link #MAX_TRANSLATION}. {@code (dx, dy, dz)} is camPrev - camNow; {@code scratch}
+     * D is valid only when the stored pose is from {@code currentFrame - 1}, M_now is invertible and D
+     * moves the part's origin by less than {@link #MAX_TRANSLATION}. {@code (dx, dy, dz)} is camPrev - camNow; {@code scratch}
      * is overwritten.
      */
     public boolean update(int currentFrame, Matrix4fc now, float dx, float dy, float dz, Matrix4f delta,
@@ -36,9 +41,13 @@ public final class PartHistory {
             if (Math.abs(det) > MIN_DETERMINANT) {
                 scratch.set(now).invert();
                 delta.set(pose).mul(scratch).translateLocal(dx, dy, dz);
-                float tx = delta.m30();
-                float ty = delta.m31();
-                float tz = delta.m32();
+                // The part's origin this frame, and where D puts it.
+                float ox = now.m30();
+                float oy = now.m31();
+                float oz = now.m32();
+                float tx = delta.m00() * ox + delta.m10() * oy + delta.m20() * oz + delta.m30() - ox;
+                float ty = delta.m01() * ox + delta.m11() * oy + delta.m21() * oz + delta.m31() - oy;
+                float tz = delta.m02() * ox + delta.m12() * oy + delta.m22() * oz + delta.m32() - oz;
                 valid = tx * tx + ty * ty + tz * tz < MAX_TRANSLATION * MAX_TRANSLATION;
             }
         }

@@ -1,5 +1,6 @@
 package dev.kim2091.photondlssrr.motion;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import com.mojang.renderpearl.api.vertex.VertexFormatElement;
 
@@ -33,18 +34,21 @@ import org.lwjgl.system.MemoryUtil;
  * attribute, {@link #ATTRIBUTE}: xyz is the vertex's position in the previous frame, in this frame's
  * vertex space, and w is the frame tag (2 + frameCounter mod 256) when that position is known, 0 otherwise.
  *
- * <p>Render-thread state only. A key names what is being drawn: an entity instance or a block entity,
- * set while its renderer submits and carried on each submit to the time it is built. Each model part and
+ * <p>Render-thread state only. A key names what is being drawn: an entity instance, a block entity or the
+ * first-person hand pass, set while its renderer submits and carried on each submit to the time it is
+ * built. Each model part and
  * item submit drawn under a key keeps its pose of the previous frame in a {@link PartHistory}; the delta
  * matrix of the part being built is applied to every ENTITY vertex written meanwhile. Everything is off,
  * and every vertex gets w = 0, unless the mod's RR is ready and enabled, and only the main level pass
- * is tracked: not the shadow pass, not GUIs. It works the same with Iris 1.11.7 and 1.12, on OpenGL and
+ * and the first-person hand pass are tracked: not the shadow pass, not GUIs. It works the same with Iris 1.11.7 and 1.12, on OpenGL and
  * on Vulkan: both builds bind a pack input to the ENTITY element of the same name.
  */
 public final class EntityMotion {
     public static final String ATTRIBUTE = "at_prevPos";
     public static final long ENTITY_TAG = 1L << 62;
     public static final long BLOCK_ENTITY_TAG = 1L << 61;
+    /** The first-person hand pass: the arms and held items, posed in the camera's frame. */
+    public static final long HAND_KEY = 1L << 60;
     private static final long ITEM_IDENTITY = 1L << 40;
     private static final int MAX_DEPTH = 16;
     private static final long STATUS_NANOS = 10_000_000_000L;
@@ -75,6 +79,17 @@ public final class EntityMotion {
     private static boolean deltaValid;
     private static final Matrix4f DELTA = new Matrix4f();
     private static final Matrix4f SCRATCH = new Matrix4f();
+    private static final Matrix4f VIEW_POSE = new Matrix4f();
+    /** The hand's submits are being made: they are tracked whatever pass Iris is in. */
+    private static boolean handPass;
+    /**
+     * The next number for the hand's item, block model and custom submits: it runs on through the frame,
+     * because Iris submits the hand twice (its solid and its translucent hand pass).
+     */
+    private static int handOrdinal;
+    /** The model-view matrix the hand is drawn with, and its inverse. */
+    private static final Matrix4f HAND_VIEW = new Matrix4f();
+    private static final Matrix4f HAND_VIEW_INVERSE = new Matrix4f();
     private static final Long2ObjectOpenHashMap<PartHistory> HISTORY = new Long2ObjectOpenHashMap<>(2048);
     private static final Long2IntOpenHashMap OCCURRENCES = new Long2IntOpenHashMap(2048);
     private static final ArrayDeque<PartHistory> POOL = new ArrayDeque<>();
@@ -137,6 +152,8 @@ public final class EntityMotion {
         depth = 0;
         renderKey = 0;
         deltaValid = false;
+        handPass = false;
+        handOrdinal = 0;
         if (!active) {
             if (!HISTORY.isEmpty()) {
                 HISTORY.clear();
@@ -186,7 +203,61 @@ public final class EntityMotion {
     }
 
     private static boolean tracking() {
-        return active && !ShadowRenderer.ACTIVE && ImmediateState.isRenderingLevel;
+        return active && !ShadowRenderer.ACTIVE && (ImmediateState.isRenderingLevel || handPass);
+    }
+
+    /**
+     * The first-person arms and held items start being submitted, under {@link #HAND_KEY}; the game and
+     * Iris draw them later in the same frame, outside the level pass. The hand pass's model-view matrix MV
+     * (the view rotation in the game's own pass, which then poses the hand with its inverse; the identity
+     * in Iris's, which puts the view bob into the hand projection instead) is applied by the pack after the
+     * delta, so the delta is taken in view space and turned back: D = MV^-1 * V_prev * V_now^-1 * MV with
+     * V = MV * pose, and no camera move. The view bob in Iris's hand projection has no previous value and
+     * stays out of the motion.
+     */
+    public static void beginHand() {
+        handPass = active;
+        if (active) {
+            // Iris may draw the hand before the level's entities: the tag is this frame's either way.
+            tag = 2.0f + (SystemTimeUniforms.COUNTER.getAsInt() & 255);
+        }
+        beginKey(handPass ? HAND_KEY : 0);
+        if (handPass) {
+            ordinal = handOrdinal;
+        }
+    }
+
+    /** The hand's submits are made. */
+    public static void endHand() {
+        if (handPass) {
+            handOrdinal = ordinal;
+        }
+        endKey();
+        handPass = false;
+    }
+
+    /** Whether a submit made under {@code key} is tracked while it is built. */
+    private static boolean trackingAtBuild(long key) {
+        return key == HAND_KEY ? active && !ShadowRenderer.ACTIVE : tracking();
+    }
+
+    /** Stores {@code pose} as the pose of history {@code id} this frame and sets the delta from it. */
+    private static boolean updateDelta(long key, long id, Matrix4fc pose) {
+        PartHistory h = history(id);
+        if (key != HAND_KEY) {
+            return h.update(frame, pose, camDx, camDy, camDz, DELTA, SCRATCH);
+        }
+        HAND_VIEW.set(RenderSystem.getModelViewStack());
+        if (Math.abs(HAND_VIEW.determinant()) < PartHistory.MIN_DETERMINANT) {
+            return false;
+        }
+        HAND_VIEW_INVERSE.set(HAND_VIEW).invert();
+        VIEW_POSE.set(HAND_VIEW).mul(pose);
+        if (!h.update(frame, VIEW_POSE, 0.0f, 0.0f, 0.0f, DELTA, SCRATCH)) {
+            return false;
+        }
+        DELTA.mulLocal(HAND_VIEW_INVERSE).mul(HAND_VIEW);
+        return true;
     }
 
     /** An entity or block entity renderer starts submitting under {@code key}. */
@@ -228,7 +299,7 @@ public final class EntityMotion {
 
     /** A model submit made under {@code key} starts building its vertices. */
     public static void beginSubmit(long key) {
-        renderKey = key != 0 && tracking() ? key : 0;
+        renderKey = key != 0 && trackingAtBuild(key) ? key : 0;
         deltaValid = false;
     }
 
@@ -240,15 +311,14 @@ public final class EntityMotion {
 
     /** A model part is about to write its vertices, posed by {@code pose}. */
     public static void onPart(Object part, Matrix4fc pose) {
-        if (renderKey == 0 || !tracking()) {
+        if (renderKey == 0 || !trackingAtBuild(renderKey)) {
             deltaValid = false;
             return;
         }
         long t0 = System.nanoTime();
         long base = HashCommon.mix(HashCommon.mix(renderKey) + System.identityHashCode(part));
         int occurrence = OCCURRENCES.addTo(base, 1);
-        deltaValid = history(HashCommon.mix(base + occurrence)).update(frame, pose, camDx, camDy, camDz, DELTA,
-            SCRATCH);
+        deltaValid = updateDelta(renderKey, HashCommon.mix(base + occurrence), pose);
         parts++;
         if (!deltaValid) {
             invalid++;
@@ -256,15 +326,18 @@ public final class EntityMotion {
         cpuNanos += System.nanoTime() - t0;
     }
 
-    /** An item or custom submit made under {@code key} as number {@code ordinal} writes its vertices. */
+    /**
+     * An item, block model or custom geometry submit made under {@code key} as number {@code ordinal}
+     * writes its vertices.
+     */
     public static void beginPose(long key, int ordinal, Matrix4fc pose) {
-        if (key == 0 || ordinal < 0 || !tracking()) {
+        if (key == 0 || ordinal < 0 || !trackingAtBuild(key)) {
             deltaValid = false;
             return;
         }
         long t0 = System.nanoTime();
         long id = HashCommon.mix(HashCommon.mix(key) + (ITEM_IDENTITY | ordinal));
-        deltaValid = history(id).update(frame, pose, camDx, camDy, camDz, DELTA, SCRATCH);
+        deltaValid = updateDelta(key, id, pose);
         items++;
         if (!deltaValid) {
             invalid++;

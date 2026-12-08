@@ -61,6 +61,8 @@ public final class RrConfig {
     public boolean entityMotion = true;
     /** Resamples the pack's render-rectangle depth over the window after Iris's final pass. */
     public boolean fullWindowDepth = true;
+    /** Hands the pack's changed-surface mask to RR, which drops its history where a surface is new. */
+    public boolean changeMask = true;
     /** Keeps the static terrain cells of a pack that asks for them in its mod voxel image (ptpack MOD-VOXELS.md). */
     public boolean modVoxels = true;
     /** CPU time per frame, in milliseconds, the voxel upload may spend encoding sections. */
@@ -180,7 +182,7 @@ public final class RrConfig {
         RrRuntime.get().configure(new RrSettings(c.enabled, dir, shimDir, defaultDllDir().resolve("ngx-logs"),
             c.vulkanValidation, c.ngxVerboseLog, c.bypass, RrMode.parse(c.rrMode), RrPreset.parse(c.rrPreset), hook,
             guide, c.invertJitterX, c.invertJitterY, c.specularHitDistance, c.flipClipY, c.transposeMatrices,
-            c.entityMotion, c.fullWindowDepth),
+            c.entityMotion, c.fullWindowDepth, c.changeMask),
             c.overlaySeconds);
         FrameGeneration fgc = c.frameGeneration == null ? new FrameGeneration() : c.frameGeneration;
         FgRuntime.get().configure(new FgSettings(FgMode.parse(fgc.mode), Math.max(0, Math.min(2, fgc.swapchainWindow)),

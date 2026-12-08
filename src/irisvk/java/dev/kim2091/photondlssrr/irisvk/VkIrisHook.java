@@ -143,8 +143,9 @@ public final class VkIrisHook {
                 return;
             }
             boolean hasHitDistance = motion.size() >= VkGuides.HIT_DISTANCE_BYTES;
+            boolean hasChangeMask = motion.size() >= VkGuides.CHANGE_MASK_BYTES;
             String small = Iris112Parts.guideSizes(normalBuf, albedoBuf, motionBuf, handshakeBuf, renderW, renderH,
-                hasHitDistance, RrFrame.HANDSHAKE_BYTES);
+                hasChangeMask ? 4 : hasHitDistance ? 3 : 2, RrFrame.HANDSHAKE_BYTES);
             if (small != null) {
                 layoutProblem(vrt, small);
                 return;
@@ -163,7 +164,8 @@ public final class VkIrisHook {
             lastCamera = camera;
 
             VkRrFrame.Sources src = new VkRrFrame.Sources(vkColor.vkImage(), VulkanConst.toVk(colorTexture.getFormat()),
-                outW, outH, vk(normalBuf), vk(albedoBuf), vk(motionBuf), vk(handshakeBuf), hasHitDistance);
+                outW, outH, vk(normalBuf), vk(albedoBuf), vk(motionBuf), vk(handshakeBuf), hasHitDistance,
+                hasChangeMask);
             int frameCounter = SystemTimeUniforms.COUNTER.getAsInt();
             VkFrameRequest req = new VkFrameRequest(device(), src, outW, outH, renderW, renderH, normals.scaleX(),
                 frameCounter, reset, Iris112Parts.cameraView());

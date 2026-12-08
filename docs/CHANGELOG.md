@@ -51,6 +51,27 @@ Frame generation image quality (`docs/FRAME-GENERATION.md`, "Input audit"). Not 
 - The frame generation shim interface is now version 3 (`fg_start_info.reserved` became `flags`, with
   `FG_START_NATIVE_IMAGES`). The OpenGL path still runs on a 0.9.0 shim (ABI 2); the Vulkan backend needs
   the new shim and says so when the old one is installed.
+- Entity motion covers the first-person hand: the arms and held items are keyed while
+  `FirstPersonHandsAndItemsRenderer.submitHandsWithItems` runs (the game's and Iris's hand passes), and their
+  delta is taken in view space with the hand pass's model-view MV (D = MV^-1 * V_prev * V_now^-1 * MV,
+  V = MV * pose), so swings, attacks, eating and drawing a bow get motion vectors. A pack projects both
+  ends through the hand's own matrices. The view bob, which Iris puts into the hand projection, is not
+  in it. Item numbering runs on through the frame, since Iris submits the hand twice.
+- Block model submits (a minecart's block, TNT minecarts, the block an enderman holds) and custom geometry
+  submits (experience orbs, the fishing line, guardian beams, paintings) get their pose delta as their
+  group is built; custom submits carried a number before but nothing set their delta.
+- The teleport test measures how far a part's origin moved (16 blocks) instead of the delta's
+  translation, which also held the part's turn about the camera: a mob 100 blocks away turning 30 degrees
+  had a translation of about 50 blocks and lost its motion.
+- Changed-surface mask: a pack whose SSBO 9 has 16 or more bytes per pixel gives a fourth plane, a mask of
+  pixels whose surface is new this frame (Phase Shaders' Changed Surfaces: blocks placed or broken, doors,
+  trapdoors and gates switched). The mod uploads it like the hit distance and binds it as NGX's
+  `pInBiasCurrentColorMask` on Iris 1.11.7, Iris 1.12 on OpenGL and Iris 1.12 on Vulkan. A 12-byte SSBO 9
+  leaves it unbound. Config (General): "Changed-surface mask" (on). Status: "Changed-surface mask".
+- Shim ABI 4: `rr_inputs` ends with the bias-current-colour mask (480 bytes). The jar still loads ABI 3
+  shims (0.9.0's) and then leaves the mask unbound; an ABI 4 shim needs this jar.
+- Harness: `PoseDeltaCheck` also checks a part 100 blocks away turning in place.
+- README: what entity motion tracks, the hand pass, the CPU and memory cost.
 
 ## 0.9.0
 

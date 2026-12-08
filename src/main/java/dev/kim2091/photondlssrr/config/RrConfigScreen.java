@@ -71,6 +71,13 @@ public final class RrConfigScreen {
             .setTooltipSupplier(v -> live("phaserr.config.entity_motion.tooltip", "Entity motion"))
             .setSaveConsumer(v -> cfg.entityMotion = v)
             .build());
+        general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.change_mask"),
+                cfg.changeMask)
+            .setDefaultValue(true)
+            .setYesNoTextSupplier(v -> state(v, v == cfg.changeMask, "Changed-surface mask"))
+            .setTooltipSupplier(v -> live("phaserr.config.change_mask.tooltip", "Changed-surface mask"))
+            .setSaveConsumer(v -> cfg.changeMask = v)
+            .build());
         general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.full_window_depth"),
                 cfg.fullWindowDepth)
             .setDefaultValue(true)

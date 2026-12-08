@@ -8,6 +8,7 @@
 #endif
 #include <vulkan/vulkan.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -32,7 +33,8 @@
 #endif
 
 static_assert(sizeof(rr_image) == 32, "rr_image must stay 32 bytes");
-static_assert(sizeof(rr_inputs) == 448, "rr_inputs must stay 448 bytes");
+static_assert(sizeof(rr_inputs) == 480, "rr_inputs must stay 480 bytes");
+static_assert(offsetof(rr_inputs, bias_current_color_mask) == 448, "ABI 3 fields must keep their offsets");
 
 namespace {
 
@@ -493,6 +495,8 @@ static int rr_evaluate_impl(uint64_t commandBuffer, const rr_inputs* in) {
     NVSDK_NGX_Resource_VK output = toResource(in->output, true);
     NVSDK_NGX_Resource_VK hitDistance = toResource(in->specular_hit_distance, false);
     const bool hasHitDistance = in->specular_hit_distance.view != 0;
+    NVSDK_NGX_Resource_VK biasMask = toResource(in->bias_current_color_mask, false);
+    const bool hasBiasMask = in->bias_current_color_mask.view != 0;
 
     NVSDK_NGX_VK_DLSSD_Eval_Params eval = {};
     eval.pInColor = &color;
@@ -507,6 +511,9 @@ static int rr_evaluate_impl(uint64_t commandBuffer, const rr_inputs* in) {
         eval.pInSpecularHitDistance = &hitDistance;
         eval.pInWorldToViewMatrix = const_cast<float*>(in->world_to_view);
         eval.pInViewToClipMatrix = const_cast<float*>(in->view_to_clip);
+    }
+    if (hasBiasMask) {
+        eval.pInBiasCurrentColorMask = &biasMask;
     }
     eval.InJitterOffsetX = in->jitter_x;
     eval.InJitterOffsetY = in->jitter_y;
