@@ -62,6 +62,12 @@ final class FgConfigScreen {
             .setTooltip(Component.translatable("phaserr.config.fg.send_jitter.tooltip"))
             .setSaveConsumer(v -> fg.sendJitter = v)
             .build());
+        cat.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.fg.normalized_motion"),
+                fg.normalizedMotionScale)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("phaserr.config.fg.normalized_motion.tooltip"))
+            .setSaveConsumer(v -> fg.normalizedMotionScale = v)
+            .build());
         cat.addEntry(eb.startTextDescription(Component.literal(orNone(RrStatus.get("Frame generation")))).build());
     }
 

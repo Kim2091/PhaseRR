@@ -320,8 +320,11 @@ public final class FgRuntime {
                 f.reset = reset;
                 f.jitterX = s.sendJitter() ? jitterX : 0.0f;
                 f.jitterY = s.sendJitter() ? jitterY : 0.0f;
-                f.mvecScaleX = 1.0f / slot.motion.width;
-                f.mvecScaleY = 1.0f / slot.motion.height;
+                // The motion image holds pixels of its own resolution, the unit DLSS-G expects after the scale
+                // (DLSS-FG guide, "Motion Vectors (pMVecs)" and DLSSG.MvecScaleX/Y), so the scale is 1.
+                boolean normalized = s.debug().normalizedMotionScale();
+                f.mvecScaleX = normalized ? 1.0f / slot.motion.width : 1.0f;
+                f.mvecScaleY = normalized ? 1.0f / slot.motion.height : 1.0f;
             } else {
                 f.reset = true;
             }

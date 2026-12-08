@@ -91,6 +91,8 @@
   "phaserr.config.fg.invert_motion.tooltip": "Debug: negates the motion vectors DLSS-G gets. Leave off unless generated frames move the wrong way.",
   "phaserr.config.fg.flip_clip_y": "Flip FG clip Y",
   "phaserr.config.fg.flip_clip_y.tooltip": "Debug: negates clip-space Y in the matrices DLSS-G gets. Leave off unless the camera motion of generated frames is wrong.",
+  "phaserr.config.fg.normalized_motion": "FG motion scale 1 / size (0.9.0)",
+  "phaserr.config.fg.normalized_motion.tooltip": "Debug: hands DLSS-G mvecScale = 1 / motion size, as 0.9.0 did, instead of 1. The DLSS-FG guide says the scale must turn the vectors into pixels of the motion image (so 1); the SDK header's comment says it normalises them. Leave off; turn on only to compare if generated frames tear apart as soon as the camera moves.",
   "phaserr.config.fg.send_jitter": "Send FG jitter",
   "phaserr.config.fg.send_jitter.tooltip": "Debug: hands DLSS-G the pack's jitter (render pixels) for its depth and motion. Off sends zero. Try off if generated frames shimmer or are offset."
 }

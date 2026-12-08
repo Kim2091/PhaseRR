@@ -4,9 +4,15 @@ package dev.kim2091.photondlssrr.fg;
  * Frame generation settings. windowMode is fg_window_mode (0 automatic, 1 child window, 2 game window).
  * uiRecomposition hands DLSS-G the HUD-less colour and a UI image; invertMotionX/Y negate the motion
  * vectors DLSS-G gets after they are turned upright; flipClipY negates the clip-space Y of its matrices;
- * sendJitter hands DLSS-G the pack's jitter in render pixels, else zero.
+ * sendJitter hands DLSS-G the pack's jitter in render pixels, else zero; debug holds the debug options.
  */
 public record FgSettings(FgMode mode, int windowMode, boolean uiRecomposition, boolean invertMotionX,
-                         boolean invertMotionY, boolean flipClipY, boolean sendJitter) {
+                         boolean invertMotionY, boolean flipClipY, boolean sendJitter, FgDebug debug) {
     public static final FgSettings OFF = new FgSettings(FgMode.OFF, 0, true, false, false, false, true);
+
+    /** Without debug options. */
+    public FgSettings(FgMode mode, int windowMode, boolean uiRecomposition, boolean invertMotionX,
+                      boolean invertMotionY, boolean flipClipY, boolean sendJitter) {
+        this(mode, windowMode, uiRecomposition, invertMotionX, invertMotionY, flipClipY, sendJitter, FgDebug.NONE);
+    }
 }
