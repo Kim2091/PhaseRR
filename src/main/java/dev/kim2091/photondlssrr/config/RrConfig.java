@@ -86,6 +86,10 @@ public final class RrConfig {
         public boolean sendJitter = true;
         /** Debug: mvecScale = 1 / motion size, as 0.9.0 sent it, instead of 1. */
         public boolean normalizedMotionScale = false;
+        /** Debug: FgDebug.View name, the input shown in place of the frame. */
+        public String debugView = FgDebug.View.OFF.name();
+        /** Debug: compare the motion image with the camera matrices once a second. */
+        public boolean checkInputs = false;
     }
 
     public static RrConfig get() {
@@ -178,6 +182,6 @@ public final class RrConfig {
         FrameGeneration fgc = c.frameGeneration == null ? new FrameGeneration() : c.frameGeneration;
         FgRuntime.get().configure(new FgSettings(FgMode.parse(fgc.mode), Math.max(0, Math.min(2, fgc.swapchainWindow)),
             fgc.uiRecomposition, fgc.invertMotionX, fgc.invertMotionY, fgc.flipClipY, fgc.sendJitter,
-            new FgDebug(fgc.normalizedMotionScale)));
+            new FgDebug(fgc.normalizedMotionScale, FgDebug.View.parse(fgc.debugView), fgc.checkInputs)));
     }
 }

@@ -93,6 +93,15 @@
   "phaserr.config.fg.flip_clip_y.tooltip": "Debug: negates clip-space Y in the matrices DLSS-G gets. Leave off unless the camera motion of generated frames is wrong.",
   "phaserr.config.fg.normalized_motion": "FG motion scale 1 / size (0.9.0)",
   "phaserr.config.fg.normalized_motion.tooltip": "Debug: hands DLSS-G mvecScale = 1 / motion size, as 0.9.0 did, instead of 1. The DLSS-FG guide says the scale must turn the vectors into pixels of the motion image (so 1); the SDK header's comment says it normalises them. Leave off; turn on only to compare if generated frames tear apart as soon as the camera moves.",
+  "phaserr.config.fg.debug_view": "Show FG input",
+  "phaserr.config.fg.debug_view.tooltip": "Debug: shows one of the images DLSS-G gets instead of the game, without generated frames. Motion: black is still; the hue is the direction (red: the pixel was further right last frame, cyan: left, green: lower, violet: higher), brighter is faster (full at 63 render pixels). Turning the camera must tint the whole screen evenly, also at the edges; entities and the hand must stand out when they move. Depth: white near, black far, the sky dark blue; edges must line up with the game. GUI: only the HUD on black. Without GUI: the game without the HUD.",
+  "phaserr.config.fg.debug_view.off": "Off",
+  "phaserr.config.fg.debug_view.motion": "Motion",
+  "phaserr.config.fg.debug_view.depth": "Depth",
+  "phaserr.config.fg.debug_view.ui": "GUI",
+  "phaserr.config.fg.debug_view.hudless": "Without GUI",
+  "phaserr.config.fg.check_inputs": "Check FG inputs",
+  "phaserr.config.fg.check_inputs.tooltip": "Debug: once a second reads 64 texels of DLSS-G's depth and motion back and compares the motion with what the camera matrices predict for static geometry. The result is in the 'Inputs' line below, on the Status page and in the log every 10 s. While the camera moves over terrain it should say ok (most samples within 1 pixel). Costs a little performance while on.",
   "phaserr.config.fg.send_jitter": "Send FG jitter",
   "phaserr.config.fg.send_jitter.tooltip": "Debug: hands DLSS-G the pack's jitter (render pixels) for its depth and motion. Off sends zero. Try off if generated frames shimmer or are offset."
 }
