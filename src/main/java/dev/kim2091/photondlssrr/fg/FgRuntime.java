@@ -106,10 +106,17 @@ public final class FgRuntime {
         return INSTANCE;
     }
 
+    /** The current settings; the Vulkan backend's {@link FgVkRuntime} reads them too. */
+    public FgSettings settings() {
+        return settings;
+    }
+
     public void configure(FgSettings s) {
         FgSettings old = settings;
         settings = s;
         failure = null;
+        FgNotice.reset();
+        FgVkRuntime.get().settingsChanged();
         if (old.windowMode() != s.windowMode() && started) {
             restart = true;
         }
@@ -380,19 +387,21 @@ public final class FgRuntime {
 
     private boolean start() {
         if (Backend.isVulkan()) {
-            RrStatus.setIfChanged(STATUS, "off: frame generation runs only on the OpenGL backend for now");
+            // FgHooks hands Vulkan-backend frames to FgVkRuntime; this class is the OpenGL path only.
             return false;
         }
         RrRuntime rr = RrRuntime.get();
         VkContext ctx = rr.readyContext();
         if (ctx == null) {
             RrStatus.setIfChanged(STATUS, "waiting: starts once DLSS-RR runs (Vulkan device and NGX)");
+            FgNotice.waiting("waiting: starts once DLSS-RR runs (shaderpack with DLSS-RR, in a world)");
             return false;
         }
         FgNative n = load(rr.shim());
         if (n == null) {
             failure = "shim: " + nativeProblem;
             RrStatus.set(STATUS, "FAIL: " + failure);
+            FgNotice.problem(failure);
             return false;
         }
         if (sdlWindow == 0 || surfaceWidth <= 0 || surfaceHeight <= 0) {
@@ -402,11 +411,13 @@ public final class FgRuntime {
         if (ctx.queueCount() < 2) {
             failure = "the Vulkan queue family has one queue; frame generation needs a second one";
             RrStatus.set(STATUS, "FAIL: " + failure);
+            FgNotice.problem(failure);
             return false;
         }
         if (Ngx.findNvidiaLibrary(rr.settings().dllDir(), FgNative.FG_DLL_NAME) == null) {
             failure = FgNative.FG_DLL_NAME + " is missing from " + rr.settings().dllDir().toAbsolutePath();
             RrStatus.set(STATUS, "FAIL: " + failure);
+            FgNotice.problem(failure);
             return false;
         }
         try {
@@ -418,6 +429,7 @@ public final class FgRuntime {
             if (!cap.available()) {
                 failure = "NGX reports DLSS-G as unavailable (see Frame generation support)";
                 RrStatus.set(STATUS, "FAIL: " + failure);
+                FgNotice.problem(failure);
                 return false;
             }
             multiFrameMax = Math.max(1, cap.multiFrameCountMax());
@@ -425,6 +437,7 @@ public final class FgRuntime {
             if (win.problem() != null) {
                 failure = win.problem();
                 RrStatus.set(STATUS, "FAIL: " + failure);
+                FgNotice.problem(failure);
                 return false;
             }
             vk = ctx;
@@ -450,6 +463,7 @@ public final class FgRuntime {
             RrLog.info("Frame generation started: " + settings.mode() + ", swapchain " + surfaceWidth + "x"
                 + surfaceHeight + (note.isEmpty() ? "" : " (" + note + ")"));
             RrStatus.set(STATUS, "started" + (note.isEmpty() ? "" : " (" + note + ")"));
+            FgNotice.running();
             return true;
         } catch (Throwable t) {
             fail("start failed", t);
@@ -458,11 +472,11 @@ public final class FgRuntime {
     }
 
     /** The window handles the shim presents into, or problem when SDL has none it can use. */
-    private record NativeWindow(int system, long window, long display, int logicalWidth, int logicalHeight,
+    record NativeWindow(int system, long window, long display, int logicalWidth, int logicalHeight,
                                 String problem) {
     }
 
-    private static NativeWindow nativeWindow(long sdlWindow) {
+    static NativeWindow nativeWindow(long sdlWindow) {
         int props = SDLVideo.SDL_GetWindowProperties(sdlWindow);
         int lw = 0;
         int lh = 0;
@@ -543,6 +557,7 @@ public final class FgRuntime {
         failure = what + detail;
         stop();
         RrStatus.set(STATUS, "FAIL (press Save in the config screen to retry): " + failure);
+        FgNotice.problem(failure);
     }
 
     /** Stops the present thread and frees everything; GL presents again from the next frame. */

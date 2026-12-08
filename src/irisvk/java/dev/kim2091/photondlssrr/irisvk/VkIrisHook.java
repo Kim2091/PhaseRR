@@ -15,6 +15,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
+import dev.kim2091.photondlssrr.fg.FgVkRuntime;
 import dev.kim2091.photondlssrr.iris.IrisPresence;
 import dev.kim2091.photondlssrr.irisvk.mixin.VulkanCommandEncoderVkAccessor;
 import dev.kim2091.photondlssrr.mixin.CompositePassAccessor;
@@ -176,6 +177,11 @@ public final class VkIrisHook {
                 VK_ACCESS_2_MEMORY_WRITE_BIT_KHR);
             VkCommandBuffer cmd = VulkanCommandBridge.commandBuffer();
             if (vrt.runFrame(req, cmd)) {
+                // Frame generation's depth and motion come from the same guide buffer, in the same frame.
+                float jx = RrRuntime.r2(RrRuntime.JITTER_A_X, frameCounter);
+                float jy = RrRuntime.r2(RrRuntime.JITTER_A_Y, frameCounter);
+                FgVkRuntime.get().onRrFrame(device(), cmd, vk(motionBuf), renderW, renderH, req.view(),
+                    s.invertJitterX() ? -0.5f * jx : 0.5f * jx, s.invertJitterY() ? -0.5f * jy : 0.5f * jy);
                 backend.sync(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR, VK_ACCESS_2_MEMORY_READ_BIT_KHR,
                     VK_ACCESS_2_MEMORY_WRITE_BIT_KHR);
                 backend.resetBindings();
@@ -199,7 +205,6 @@ public final class VkIrisHook {
         RrStatus.set("Voxels", "off: voxel upload is not ported to the Vulkan backend yet (the pack keeps its shadow-pass "
             + "voxels; SSBO 0 is left alone)");
         RrStatus.set("Full-window depth", "off: not ported to the Vulkan backend yet");
-        RrStatus.set("Frame generation", "off: frame generation runs only on the OpenGL backend for now");
     }
 
     private static VkRrDevice device() {

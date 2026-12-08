@@ -30,6 +30,8 @@
     "GlSurfaceFgMixin",
     "MinecraftFgMixin",
     "GameRendererFgMixin",
+    "VulkanGpuSurfaceFgMixin",
+    "VulkanDeviceFgMixin",
     "ItemFrameRendererShadowMixin",
     "MapRendererShadowMixin",
     "EntityRenderDispatcherShadowMixin",

@@ -3,6 +3,7 @@ package dev.kim2091.photondlssrr;
 import dev.kim2091.photondlssrr.config.RrConfig;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrStatus;
+import dev.kim2091.photondlssrr.fg.FgHooks;
 import dev.kim2091.photondlssrr.iris.IrisPresence;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
@@ -37,6 +38,7 @@ public final class PhaseRr implements ClientModInitializer {
         });
         try {
             RrConfig.load();
+            FgHooks.installNoticeSink();
             RrLog.info("PhaseRR " + version() + " loaded. " + NVIDIA_ATTRIBUTION
                 + " Mod licence Apache-2.0; rr_shim.dll is under NVIDIA's binary terms. Config " + RrConfig.file()
                 + ", DLL folder " + RrConfig.get().resolvedDllDir()
