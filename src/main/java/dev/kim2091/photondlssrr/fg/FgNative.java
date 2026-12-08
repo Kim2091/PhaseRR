@@ -17,13 +17,18 @@ import java.util.List;
 
 /** FFM bindings to the frame generation half of the shim (fg_shim.h). */
 public final class FgNative {
-    /** The shim's frame generation ABI this jar is built for (fg_shim.h FG_SHIM_ABI_VERSION). */
-    public static final int ABI_VERSION = 3;
     /**
-     * The oldest ABI the OpenGL path still runs on: ABI 3 only turned fg_start_info's reserved field into
-     * flags, which the OpenGL path leaves 0. The Vulkan backend needs {@link #ABI_VERSION}.
+     * The shim's frame generation ABI this jar is built for (fg_shim.h FG_SHIM_ABI_VERSION). 4: the
+     * fg_start_info flags (FG_START_NATIVE_IMAGES) and DLSS-G created with its internal (render) size.
      */
-    public static final int MIN_GL_ABI_VERSION = 2;
+    public static final int ABI_VERSION = 4;
+    /**
+     * The released ABI the OpenGL path still runs on: 0.9.0's shim (ABI 2) has the same fg_start_info and
+     * fg_frame layout, and the OpenGL path leaves flags 0. That shim creates DLSS-G without its internal size,
+     * so the OpenGL path warns. ABI 3 was only used by unreleased test builds, for two different changes, and
+     * is refused. The Vulkan backend needs {@link #ABI_VERSION}.
+     */
+    public static final int LEGACY_GL_ABI_VERSION = 2;
 
     /** fg_start_flags in fg_shim.h. */
     public static final int START_NATIVE_IMAGES = 1;
@@ -86,9 +91,11 @@ public final class FgNative {
             FgNative fg = new FgNative(shim);
             int abi = fg.abiVersion();
             fg.abi = abi;
-            if (abi < MIN_GL_ABI_VERSION || abi > ABI_VERSION) {
+            if (abi != ABI_VERSION && abi != LEGACY_GL_ABI_VERSION) {
                 reasonOut.append("the shim's frame generation ABI is ").append(abi).append(", this PhaseRR needs ")
-                    .append(ABI_VERSION).append(" (install the rr_shim from the same release as the jar)");
+                    .append(ABI_VERSION).append(" (or ").append(LEGACY_GL_ABI_VERSION)
+                    .append(" on the OpenGL backend): install the shim (librr_shim.so / rr_shim.dll) from the same")
+                    .append(" build as the jar");
                 return null;
             }
             return fg;
@@ -98,7 +105,7 @@ public final class FgNative {
         }
     }
 
-    /** The ABI the loaded shim reports; at least {@link #MIN_GL_ABI_VERSION}. */
+    /** The ABI the loaded shim reports: {@link #ABI_VERSION} or {@link #LEGACY_GL_ABI_VERSION}. */
     public int abi() {
         return abi;
     }

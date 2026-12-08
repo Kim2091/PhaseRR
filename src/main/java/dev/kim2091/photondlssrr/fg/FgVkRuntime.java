@@ -449,10 +449,10 @@ public final class FgVkRuntime {
         if (fg == null) {
             return refuse("shim: " + (shim == null ? VkNgxBoot.shimProblem() : nativeProblem));
         }
-        if (fg.abi() < FgNative.ABI_VERSION) {
+        if (fg.abi() != FgNative.ABI_VERSION) {
             return refuse("frame generation on the Vulkan backend needs the shim's frame generation ABI "
                 + FgNative.ABI_VERSION + "; the installed shim has " + fg.abi()
-                + " (install the rr_shim from the same release as the jar)");
+                + " (install the shim from the same build as the jar)");
         }
         String boot = VkNgxBoot.fgProblem();
         if (boot != null) {

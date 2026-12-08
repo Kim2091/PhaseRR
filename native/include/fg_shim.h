@@ -10,9 +10,13 @@
 
 #include "rr_shim.h"
 
-// 3: fg_start_info.reserved became flags (FG_START_NATIVE_IMAGES, for Minecraft's Vulkan backend). Same layout
-// as 2; a caller that passes flags 0 gets the ABI 2 behaviour.
-#define FG_SHIM_ABI_VERSION 3
+// Frame generation ABI history (the jar checks fg_abi_version()):
+// 2 (0.9.0): fg_start_info carries the window system, the wl_display and the logical window size.
+// 3: never released; two test branches each used it for a different change, so the jar refuses it.
+// 4: fg_start_info.reserved became flags (FG_START_NATIVE_IMAGES, for Minecraft's Vulkan backend; same
+//    layout as 2, a caller that passes flags 0 gets the ABI 2 behaviour), and DLSS-G is created with the
+//    size of its depth and motion (DLSSG.InternalWidth/Height, which the SDK's Vulkan create helper drops).
+#define FG_SHIM_ABI_VERSION 4
 
 // Which window the swapchain is created on.
 enum fg_window_mode {
@@ -55,7 +59,7 @@ typedef struct fg_start_info {
     int32_t window_system;        // fg_window_system
     uint32_t logical_width;       // window size in logical units (differs from width with HiDPI scaling)
     uint32_t logical_height;
-    uint32_t flags;               // fg_start_flags (ABI 3; was reserved, 0)
+    uint32_t flags;               // fg_start_flags (ABI 4; was reserved, 0)
 } fg_start_info;
 
 // One real frame. Images are in SHADER_READ_ONLY_OPTIMAL, owned by the external queue family (GL) until

@@ -542,6 +542,14 @@ public final class FgRuntime {
             previous = null;
             anchor = null;
             String note = n.lastError();
+            if (n.abi() == FgNative.LEGACY_GL_ABI_VERSION) {
+                // 0.9.0's shim: same structs, but DLSS-G is created without its internal size.
+                String legacy = "older shim (frame generation ABI " + n.abi() + "): DLSS-G is created without the"
+                    + " size of its depth and motion, so generated frames may smear; install the shim from the"
+                    + " same build as the jar";
+                RrLog.warn("Frame generation: " + legacy);
+                note = note.isEmpty() ? legacy : note + "; " + legacy;
+            }
             RrLog.info("Frame generation started: " + modeText(settings.mode()) + ", swapchain " + surfaceWidth + "x"
                 + surfaceHeight + (note.isEmpty() ? "" : " (" + note + ")"));
             RrStatus.set(STATUS, "started" + (note.isEmpty() ? "" : " (" + note + ")"));
