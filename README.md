@@ -13,6 +13,7 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 |---|---|---|---|
 | DLSS-RR | OpenGL interop | OpenGL interop | Minecraft's device |
 | Entity motion vectors | yes | yes | yes |
+| Changed-surface mask | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
 | Voxel upload | yes | not ported | not ported |
 | Frame generation | yes | yes (not tested in game) | not ported |
@@ -128,7 +129,7 @@ About shows the version, the NVIDIA attribution and the licence lines.
 Mod Menu -> PhaseRR:
 
 - General: Enabled, RR mode (Auto follows the pack's DLSS-RR Mode), Bypass RR (A/B against the pack's
-  fallback), Entity motion vectors, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
+  fallback), Entity motion vectors, Changed-surface mask, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
   in shadows (item frames skip their map's state, texture upload and item model in Iris's shadow pass,
   where Iris never draws maps; the frames still cast shadows), Map texture budget and Map updates per
   frame (map updates that resend the same colours are skipped, and at most that many real updates run per
@@ -137,7 +138,8 @@ Mod Menu -> PhaseRR:
 - Debug: "Run on Save" (Reset RR history, Interop self-test, RR test frame, Clear overlay), Specular
   hit distance, Flip clip Y, Transpose RR matrices, invert jitter X/Y, overlay time, Vulkan validation,
   verbose NGX log, hook pass and guide pass names.
-- Status: probe, Iris pass list, RR state, whether the hit distance is used, render/output size, NGX
+- Status: probe, Iris pass list, RR state, whether the hit distance and the changed-surface mask are
+  used, render/output size, NGX
   optimal size, VRAM, and the RR GPU time averaged over the last 240 frames (also logged every 10 s).
 
 While Enabled, Entity motion vectors, Full-window depth or Voxel upload is on, its button reads "On" and
@@ -217,12 +219,17 @@ Iris `bufferObject` declarations, all relative buffers at the pack's RR render s
 |---|---|---|
 | 2 | exactly 8 | one value of 8 bytes per pixel: normal xyz and roughness (4 halves) |
 | 3 | exactly 8 | plane 0: diffuse albedo RGBA8, plane 1: specular albedo RGBA8 |
-| 9 | 8 or more; 12 or more for the hit distance | plane 0: motion (2 halves), plane 1: linear view depth (float), plane 2: specular hit distance (float, blocks, 65504 for sky, 0 for no specular); further planes are the pack's own and ignored |
+| 9 | 8 or more; 12 or more for the hit distance; 16 or more for the changed-surface mask | plane 0: motion (2 halves), plane 1: linear view depth (float), plane 2: specular hit distance (float, blocks, 65504 for sky, 0 for no specular), plane 3: changed-surface mask (float, 0 to 1; 1 where the surface is new this frame); further planes are the pack's own and ignored |
 | 10 | fixed 16 bytes | handshake written by the mod |
 
 The guides are written by the compute pass named "Guide pass" (default `composite3_a`), which must run
 before "Hook before pass" (default `composite4`). With 8 bytes per pixel in SSBO 9, RR runs without the
-hit distance and Status says "Hit distance: no".
+hit distance and Status says "Hit distance: no". With 16 or more, plane 3 goes to RR as its
+bias-current-colour mask (`pInBiasCurrentColorMask`): where it is 1, RR takes the current colour and keeps
+no history, so a block placed or broken or a door switched does not blend its old surface in for a few
+frames. It needs the shim of ABI 4 (this version's); with an ABI 3 shim (0.9.0 and older) RR runs without
+the mask and Status says why ("Changed-surface mask: no (...)"). Config: General > Changed-surface mask.
+How strongly DLSS-RR honours the mask is not documented in the SDK headers; check it in game.
 
 ## Voxel upload
 
@@ -262,6 +269,34 @@ current `gl_ModelViewMatrix` like `gl_Vertex`, and then through the previous cam
 (`gbufferPreviousModelView`, `gbufferPreviousProjection`, `previousCameraPosition`) for the previous
 screen position. Vertices of parts without history (first frame seen, untracked geometry, "Entity
 motion vectors" off, RR not ready) have w = 0. A pack that does not declare the attribute is unaffected.
+
+What the mod tracks (main level pass and, after 0.9.0, the first-person hand pass; never the shadow pass
+or GUIs), each keyed by the entity, the block entity's position or the hand pass:
+
+| Geometry | How | Examples |
+|---|---|---|
+| Model parts (`ModelPart.compile`, vanilla and Sodium's cuboid writer) | each part's pose delta, parts told apart by identity and occurrence | mobs and players (limbs, heads), armour stands, boats, minecarts, arrows, tridents, chests, shulker boxes, bells, the enchanting and lectern books, conduits, banners, decorated pots, skulls, beds, the first-person arm |
+| Item submits | pose delta per submit, numbered in submit order | item entities, items in frames and on campfires, held items (third and first person), thrown snowballs and pearls, glints |
+| Block model submits (after 0.9.0) | pose delta per submit as the group builds it | a minecart's block, TNT minecarts, the block an enderman holds |
+| Custom geometry submits (after 0.9.0) | pose delta per submit as the group builds it | experience orbs, the fishing line, guardian beams, the dragon's death beams, paintings |
+
+Not tracked (w = 0): moving blocks (falling blocks, the blocks pistons push), which Iris draws in its
+terrain format, without the attribute; leashes, name tags and sign text, entity shadows, particles; a
+part's first visible frame. A part whose origin moved 16 blocks or more since the last frame (a teleport)
+has no history; up to 0.9.0 the test was the delta's translation, which also held the part's turn about
+the camera and dropped turning parts more than about 30 blocks away.
+
+In the hand pass the arms and items are posed with the inverse of the view rotation R (and the view bob)
+and drawn with the hand projection and R as the model-view, so their delta is taken in view space and
+turned back: D = R^-1 * V_prev * V_now^-1 * R with V = R * pose. A pack reads it like any other vertex and
+projects both ends with the hand's own matrices, without the camera delta.
+
+Cost: the attribute makes Iris's ENTITY vertex 72 bytes instead of 56 (+16 bytes per entity vertex in
+every entity buffer, the shadow pass included, whether or not RR runs). On the CPU, each tracked part or
+submit costs one hash lookup, one 4x4 inverse and two products (28 ns per part on the harness's timing,
+`PoseDeltaCheck`, so about 30 us a frame for 1000 parts), and each tracked vertex 12 multiply-adds. Each
+part keeps one 4x4 matrix (an entry of about 100 bytes) while it is drawn every frame; entries of parts not
+drawn for a frame return to a pool. Status "Entity motion" reports the counts and the CPU time every 10 s.
 Iris 1.11.7 binds the input with `glBindAttribLocation` at the element's index; Iris 1.12 matches pack
 inputs to format elements by name on both backends, and the log line `Iris 1.12 vertex inputs: at_prevPos at
 location ...` says where it went. On the Vulkan backend "RR ready" means NGX is initialised on Minecraft's
