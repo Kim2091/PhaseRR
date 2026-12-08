@@ -246,6 +246,11 @@ public final class FgRuntime {
             gl.guides(req.motionDepthBuffer(), slot.depth, slot.motion, p[10], p[14], s.invertMotionX() ? -1f : 1f,
                 s.invertMotionY() ? 1f : -1f);
             current = req.view();
+            // What resets RR's history (a new pipeline, another dimension, a new render size) is a scene
+            // change for DLSS-G too.
+            if (req.reset()) {
+                resetNext = true;
+            }
             jitterX = jx;
             jitterY = jy;
             haveGuides = true;
