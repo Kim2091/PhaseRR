@@ -16,7 +16,7 @@ import java.util.List;
 
 /** FFM bindings to the frame generation half of the shim (fg_shim.h). */
 public final class FgNative {
-    public static final int ABI_VERSION = 2;
+    public static final int ABI_VERSION = 3;
     public static final String FG_DLL_NAME = dev.kim2091.photondlssrr.core.Platform.WINDOWS ? "nvngx_dlssg.dll"
         : "libnvidia-ngx-dlssg.so.*";
 
@@ -76,7 +76,7 @@ public final class FgNative {
             int abi = fg.abiVersion();
             if (abi != ABI_VERSION) {
                 reasonOut.append("the shim's frame generation ABI is ").append(abi).append(", expected ")
-                    .append(ABI_VERSION);
+                    .append(ABI_VERSION).append(": install the shim (librr_shim.so / rr_shim.dll) built with this jar");
                 return null;
             }
             return fg;

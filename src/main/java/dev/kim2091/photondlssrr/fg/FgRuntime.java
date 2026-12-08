@@ -39,6 +39,7 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 public final class FgRuntime {
     private static final FgRuntime INSTANCE = new FgRuntime();
     private static final String STATUS = "Frame generation";
+    private static final String INPUTS = "Frame generation inputs";
     private static final int SLOTS = 2;
     private static final int WAIT_MS = 2000;
     private static final double ANCHOR_RANGE_BLOCKS = 4096.0;
@@ -74,6 +75,9 @@ public final class FgRuntime {
     private double[] anchor;
     private final FgNative.Frame frame = new FgNative.Frame();
     private long lastStatusNanos;
+    private long lastInputsNanos;
+    private long lastInputsLogNanos;
+    private boolean inputsLogged;
     private long lastLogNanos;
 
     /** One image set and its two semaphores. */
@@ -246,6 +250,11 @@ public final class FgRuntime {
             gl.guides(req.motionDepthBuffer(), slot.depth, slot.motion, p[10], p[14], s.invertMotionX() ? -1f : 1f,
                 s.invertMotionY() ? 1f : -1f);
             current = req.view();
+            // What resets RR's history (a new pipeline, another dimension, a new render size) is a scene
+            // change for DLSS-G too.
+            if (req.reset()) {
+                resetNext = true;
+            }
             jitterX = jx;
             jitterY = jy;
             haveGuides = true;
@@ -318,11 +327,18 @@ public final class FgRuntime {
                 }
                 FgMatrices.fill(f, current, previous == null ? current : previous, anchor, s.flipClipY());
                 f.reset = reset;
-                f.jitterX = s.sendJitter() ? jitterX : 0.0f;
-                f.jitterY = s.sendJitter() ? jitterY : 0.0f;
-                f.mvecScaleX = 1.0f / slot.motion.width;
-                f.mvecScaleY = 1.0f / slot.motion.height;
+                FgMatrices.fillMotion(f, s, slot.motion.width, slot.motion.height, jitterX, jitterY);
+                describeInputs(s, slot, f, w, h);
             } else {
+                f.reset = true;
+            }
+
+            // Debug view: one of DLSS-G's inputs replaces the frame, which then passes through.
+            if (game && showView(s.debug().view(), slot, hud, guides)) {
+                generated = 0;
+                f.depth = null;
+                f.motion = null;
+                f.multiFrameCount = 0;
                 f.reset = true;
             }
 
@@ -353,6 +369,71 @@ public final class FgRuntime {
         } catch (Throwable t) {
             fail("handing the frame to the present thread failed", t);
             return false;
+        }
+    }
+
+    /** Draws the debug view over the slot's colour image. Returns false when the view's input is missing. */
+    private boolean showView(FgDebug.View view, Slot slot, boolean hud, boolean guides) {
+        switch (view) {
+            case MOTION, DEPTH -> {
+                if (!guides || slot.motion == null) {
+                    return false;
+                }
+                float[] p = current.projection();
+                gl.viewGuides(slot.depth, slot.motion, slot.color, view == FgDebug.View.DEPTH,
+                    p[14] / (p[10] - 1.0f));
+                return true;
+            }
+            case UI, HUDLESS -> {
+                if (!hud) {
+                    return false;
+                }
+                gl.copy(view == FgDebug.View.UI ? slot.ui : slot.hudless, slot.color);
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * The "Frame generation inputs" status line, once a second: what DLSS-G is handed, and with the input
+     * check on, how well the motion image agrees with the camera matrices.
+     */
+    private void describeInputs(FgSettings s, Slot slot, FgNative.Frame f, int w, int h) {
+        long now = System.nanoTime();
+        if (now - lastInputsNanos < 1_000_000_000L) {
+            return;
+        }
+        lastInputsNanos = now;
+        int mw = slot.motion.width;
+        int mh = slot.motion.height;
+        StringBuilder text = new StringBuilder(String.format(Locale.ROOT,
+            "depth and motion %dx%d for %dx%d, mvecScale %s, jitter %+.2f %+.2f px, near %.3f far %.0f, "
+                + "FOV %.1f deg, aspect %.3f (window %.3f)%s",
+            mw, mh, w, h, s.debug().normalizedMotionScale() ? "1 / size (debug)" : "1 (pixels)", f.jitterX,
+            f.jitterY, f.near, f.far, Math.toDegrees(f.fov), f.aspect, w / (double) h, f.reset ? ", reset" : ""));
+        boolean check = s.debug().checkInputs();
+        if (check) {
+            // An 8 x 8 grid of texels, read back as DLSS-G gets them.
+            int n = 64;
+            int[] xs = new int[n];
+            int[] ys = new int[n];
+            for (int i = 0; i < n; i++) {
+                xs[i] = Math.min(mw - 1, (int) ((i % 8 + 0.5) * mw / 8.0));
+                ys[i] = Math.min(mh - 1, (int) ((i / 8 + 0.5) * mh / 8.0));
+            }
+            float[] depth = new float[n];
+            float[] motion = new float[2 * n];
+            gl.sample(slot.depth, slot.motion, xs, ys, depth, motion);
+            text.append("; ").append(FgInputs.check(f.clipToPrevClip, mw, mh, xs, ys, depth, motion).describe());
+        }
+        RrStatus.setQuiet(INPUTS, text.toString());
+        if (!inputsLogged || (check && now - lastInputsLogNanos >= 10_000_000_000L)) {
+            inputsLogged = true;
+            lastInputsLogNanos = now;
+            RrLog.info(INPUTS + ": " + text);
         }
     }
 
@@ -441,6 +522,7 @@ public final class FgRuntime {
                 ctx.timestampPeriodNs(), ctx.timestampValidBits(), win.display(), win.system(), win.logicalWidth(),
                 win.logicalHeight()));
             started = true;
+            inputsLogged = false;
             frameIndex = 0;
             slotOpen = false;
             resetNext = true;

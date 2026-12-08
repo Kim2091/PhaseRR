@@ -608,6 +608,12 @@ namespace {
         g->params->Set(NVSDK_NGX_DLSSG_Parameter_Height, height);
         // User interface recomposition: DLSS-G builds its output from the HUD-less colour and the UI image.
         g->params->Set(NVSDK_NGX_DLSSG_Parameter_UserInterfaceRecompositionEnabled, uir ? 1u : 0u);
+        // The size of the depth and motion inputs. The SDK's Vulkan helper (NGX_VK_CREATE_DLSSG) does not pass
+        // RenderWidth, RenderHeight and DynamicResolutionScaling on, unlike NGX_D3D12_CREATE_DLSSG, so without
+        // these the feature is created as if depth and motion had the backbuffer's size.
+        g->params->Set(NVSDK_NGX_DLSSG_Parameter_InternalWidth, renderWidth);
+        g->params->Set(NVSDK_NGX_DLSSG_Parameter_InternalHeight, renderHeight);
+        g->params->Set(NVSDK_NGX_DLSSG_Parameter_DynamicResolution, 0u);
         NVSDK_NGX_DLSSG_Create_Params create = {};
         create.Width = width;
         create.Height = height;

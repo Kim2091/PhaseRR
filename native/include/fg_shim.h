@@ -10,7 +10,7 @@
 
 #include "rr_shim.h"
 
-#define FG_SHIM_ABI_VERSION 2
+#define FG_SHIM_ABI_VERSION 3
 
 // Which window the swapchain is created on.
 enum fg_window_mode {

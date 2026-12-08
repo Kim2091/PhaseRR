@@ -71,6 +71,7 @@ public final class Harness {
         int outH = Integer.getInteger("photondlssrr.harness.height", 1600);
         boolean matrices = MatrixCheck.run();
         boolean poseDelta = PoseDeltaCheck.run();
+        boolean fgInputs = FgInputCheck.run();
         boolean depth = DepthUpscaleCheck.run();
         boolean mapBudget = MapBudgetCheck.run();
         boolean migration = ConfigMigrationCheck.run();
@@ -114,7 +115,7 @@ public final class Harness {
             + ", real-frame Performance " + (perf.pass() ? "PASS" : "FAIL") + ", real-frame without hit distance "
             + (guidesOnly.pass() ? "PASS" : "FAIL") + ", real-frame Iris 1.12 OpenGL targets "
             + (iris112.pass() ? "PASS" : "FAIL") + ", preset E " + (preset ? "PASS" : "FAIL") + ", matrices " + (matrices ? "PASS" : "FAIL") + ", pose delta "
-            + (poseDelta ? "PASS" : "FAIL") + ", depth upscale " + (depth ? "PASS" : "FAIL") + ", map budget "
+            + (poseDelta ? "PASS" : "FAIL") + ", frame generation inputs " + (fgInputs ? "PASS" : "FAIL") + ", depth upscale " + (depth ? "PASS" : "FAIL") + ", map budget "
             + (mapBudget ? "PASS" : "FAIL") + ", config migration " + (migration ? "PASS" : "FAIL") + ", frame generation "
             + (fg ? "PASS" : "FAIL") + " ====");
 
@@ -122,7 +123,7 @@ public final class Harness {
         SDL_DestroyWindow(window);
         SDL_Quit();
         System.exit(probe && interop && rr && dlaa.pass() && perf.pass() && guidesOnly.pass() && iris112.pass() && preset && matrices
-            && poseDelta && depth
+            && poseDelta && fgInputs && depth
             && mapBudget && migration && fg ? 0 : 1);
     }
 
