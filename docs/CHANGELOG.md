@@ -95,7 +95,8 @@ See `docs/FRAME-GENERATION.md`, "Low latency". Not yet run on a GPU.
   and the full-window depth use exactly the pack's offsets for every frame counter. The older R2-like
   sequence nearly repeated every 3 to 4 frames and lost float precision as Iris's frame counter grew. In a
   replay of real RR frames (NGX, still night scene) the pixels whose RR output follows the jitter by more
-  than 4 levels went from about 670 to 40, and above 2 levels from about 10 600 to 1 800.
+  than 4 levels went from 670 to 780 to between 40 and 130 (repeated runs), and above 2 levels from about
+  11 000 to about 2 000.
 - Mixed versions: a pack with a 16-byte SSBO 10 (older Phase Shaders, other packs) keeps the R2 sequence;
   the mod logs a warning once and Status shows "Jitter: R2 (...)". Any other size turns RR off with the
   reason in Status. A PhaseRR older than this one accepts only 16 bytes, so with the new pack it stays off
