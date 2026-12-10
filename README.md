@@ -297,7 +297,7 @@ Iris `bufferObject` declarations, all relative buffers at the pack's RR render s
 | 2 | exactly 8 | one value of 8 bytes per pixel: normal xyz and roughness (4 halves) |
 | 3 | exactly 8 | plane 0: diffuse albedo RGBA8, plane 1: specular albedo RGBA8 |
 | 9 | 8 or more; 12 or more for the hit distance; 16 or more for the changed-surface mask | plane 0: motion (2 halves), plane 1: linear view depth (float), plane 2: specular hit distance (float, blocks, 65504 for sky, 0 for no specular), plane 3: changed-surface mask (float, 0 to 1; 1 where the surface is new this frame); further planes are the pack's own and ignored |
-| 10 | fixed 16 bytes | handshake written by the mod |
+| 10 | fixed 32 bytes (Halton jitter) or 16 bytes (R2 jitter, older packs) | handshake written by the mod into bytes 0 to 15; the size names the pack's jitter sequence (below) |
 
 The guides are written by the compute pass named "Guide pass" (default `composite3_a`), which must run
 before "Hook before pass" (default `composite4`). With 8 bytes per pixel in SSBO 9, RR runs without the
@@ -307,6 +307,30 @@ no history, so a block placed or broken or a door switched does not blend its ol
 frames. It needs the shim of RR ABI 4 (this version's); with an RR ABI 3 shim (0.9.0 and older) RR runs without
 the mask and Status says why ("Changed-surface mask: no (...)"). Config: General > Changed-surface mask.
 How strongly DLSS-RR honours the mask is not documented in the SDK headers; check it in game.
+
+### Jitter
+
+RR, frame generation and the full-window depth must use the very sub-pixel offsets the pack rasterised
+with, so the mod and the pack hold the same sequence, and the size of SSBO 10 says which one:
+
+- **32 bytes: Halton (2, 3) over 72 phases** (Phase Shaders since 2026-12-10, `core/jitter.glsl`). Frame
+  counter c uses phase c mod 72, Halton index (c mod 72) + 1, and the offset in render pixels is the Halton
+  point minus 0.5. Both sides read a table of the same float bits (`rr/Jitter.java`), so the offsets are
+  identical for every Iris frame counter, with no float product of a growing counter. Halton is what DLSS
+  is trained on; 72 = 8 x 3^2 is NVIDIA's phase count for render scale 1/3 (the pack's smallest, 32 at
+  0.5), and it divides Iris's counter wrap of 720720, so the sequence runs on unbroken across the wrap.
+- **16 bytes: the R2-like sequence of older packs**, 0.5 x (frac(a n + 0.5) x 2 - 1) with a = 1.3247179572 and
+  1.7548776662, in float. The mod still follows it for such a pack, writes a warning to the log once and
+  shows "Jitter: R2 (pack before 2026-12-10: update Phase Shaders ...)" in Status.
+- **Any other size**: RR stays off, Status says "off: the pack has no RR guides (buffer 10 is N bytes; this
+  mod knows 16 (R2 jitter) and 32 (Halton jitter) ...: update PhaseRR)", and the pack shows its own
+  fallback (red corner marker). A mod older than this change accepts only 16 bytes, so with a newer pack it
+  stays off the same way ("buffer 10 must be a fixed 16-byte buffer") instead of running RR on offsets the
+  pack did not render with.
+
+The Status line "Jitter" shows the sequence in use. `gradlew checkJitter` (part of `check`, so `build`
+runs it) proves the table exact and compares SHA-256 digests over counters 0 to 720720 with the pack's
+`tools/jitter_table.py --check`.
 
 ## Voxel upload
 
@@ -328,7 +352,7 @@ the same format and writes the whole main depth from it: window pixel p gets the
 to p's unjittered position. Mods that draw after the final pass and hide their effects by comparing
 against that depth at window coordinates (Physics Mod's fire and smoke) then line up with the upscaled
 image. It runs only below render scale 1.0 and only on frames where the hook found the RR guides. It
-assumes the pack jitters its raster with the R2 offsets the mod gives RR; a pack with jitter off is off
+assumes the pack jitters its raster with the offsets the mod gives RR ("Jitter" above); a pack with jitter off is off
 by up to half a render pixel. Turn it off for a pack that rasterises at the window size.
 
 ## The vertex attribute the mod adds

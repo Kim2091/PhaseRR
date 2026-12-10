@@ -140,8 +140,8 @@ DLSS-G needs depth, motion vectors and camera data for the final frame.
   as NGX expects), so it negates motion Y; the matrices need no clip flip. Debug toggles exist for both.
 - Matrices: `cameraViewToClip` is Iris's unjittered `gbufferProjection` with depth mapped to [0, 1];
   `clipToPrevClip` is built from this and the previous frame's view-projection, both relative to a world
-  anchor near the camera for float precision. The jitter (the pack's R2 jitter, the same RR gets, with Y
-  negated for the upright images) goes to `jitterOffset` in render pixels.
+  anchor near the camera for float precision. The jitter (the pack's jitter, Halton or R2 by the pack's SSBO 10 size, the same RR gets, with Y
+  negated for the upright images; README "Jitter") goes to `jitterOffset` in render pixels.
 - The final frame is RR's upscaled output plus the pack's post-processing. The HUD and hand are covered
   above. Effects drawn after the pack without depth (Physics Mod smoke) move with the motion of whatever
   is behind them.
