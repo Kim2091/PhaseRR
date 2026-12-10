@@ -75,6 +75,7 @@ public final class Harness {
         boolean depth = DepthUpscaleCheck.run();
         boolean mapBudget = MapBudgetCheck.run();
         boolean migration = ConfigMigrationCheck.run();
+        boolean jitter = JitterCheck.run();
         // GL code that runs before the hook in game can leave an error pending, so the first real frame
         // starts with one: glUniform1f with no program bound raises GL_INVALID_OPERATION.
         glUniform1f(0, 0.0f);
@@ -116,7 +117,8 @@ public final class Harness {
             + (guidesOnly.pass() ? "PASS" : "FAIL") + ", real-frame Iris 1.12 OpenGL targets "
             + (iris112.pass() ? "PASS" : "FAIL") + ", preset E " + (preset ? "PASS" : "FAIL") + ", matrices " + (matrices ? "PASS" : "FAIL") + ", pose delta "
             + (poseDelta ? "PASS" : "FAIL") + ", frame generation inputs " + (fgInputs ? "PASS" : "FAIL") + ", depth upscale " + (depth ? "PASS" : "FAIL") + ", map budget "
-            + (mapBudget ? "PASS" : "FAIL") + ", config migration " + (migration ? "PASS" : "FAIL") + ", frame generation "
+            + (mapBudget ? "PASS" : "FAIL") + ", config migration " + (migration ? "PASS" : "FAIL") + ", jitter "
+            + (jitter ? "PASS" : "FAIL") + ", frame generation "
             + (fg ? "PASS" : "FAIL") + " ====");
 
         SDL_GL_DestroyContext(context);
@@ -124,7 +126,7 @@ public final class Harness {
         SDL_Quit();
         System.exit(probe && interop && rr && dlaa.pass() && perf.pass() && guidesOnly.pass() && iris112.pass() && preset && matrices
             && poseDelta && fgInputs && depth
-            && mapBudget && migration && fg ? 0 : 1);
+            && mapBudget && migration && jitter && fg ? 0 : 1);
     }
 
     private static boolean startsWithPass(String s) {

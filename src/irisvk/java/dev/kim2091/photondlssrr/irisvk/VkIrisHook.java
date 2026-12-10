@@ -19,6 +19,7 @@ import dev.kim2091.photondlssrr.fg.FgVkRuntime;
 import dev.kim2091.photondlssrr.iris.IrisPresence;
 import dev.kim2091.photondlssrr.irisvk.mixin.VulkanCommandEncoderVkAccessor;
 import dev.kim2091.photondlssrr.mixin.CompositePassAccessor;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 import dev.kim2091.photondlssrr.vkrr.VkFrameRequest;
@@ -123,6 +124,7 @@ public final class VkIrisHook {
                 vrt.noFrame("off: the pack has no RR guides (" + guides + ")");
                 return;
             }
+            Jitter.use(Jitter.forHandshakeBytes(Iris112Parts.info(handshakeBuf).size()));
 
             RenderTarget color = targets.get(0);
             int outW = color.getWidth();
@@ -180,11 +182,10 @@ public final class VkIrisHook {
             VkCommandBuffer cmd = VulkanCommandBridge.commandBuffer();
             if (vrt.runFrame(req, cmd)) {
                 // Frame generation's depth and motion come from the same guide buffer, in the same frame.
-                float jx = RrRuntime.r2(RrRuntime.JITTER_A_X, frameCounter);
-                float jy = RrRuntime.r2(RrRuntime.JITTER_A_Y, frameCounter);
+                float jx = Jitter.current().x(frameCounter);
+                float jy = Jitter.current().y(frameCounter);
                 FgVkRuntime.get().onRrFrame(device(), cmd, vk(motionBuf), renderW, renderH, req.view(),
-                    s.invertJitterX() ? -0.5f * jx : 0.5f * jx, s.invertJitterY() ? -0.5f * jy : 0.5f * jy,
-                    req.reset());
+                    s.invertJitterX() ? -jx : jx, s.invertJitterY() ? -jy : jy, req.reset());
                 backend.sync(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR, VK_ACCESS_2_MEMORY_READ_BIT_KHR,
                     VK_ACCESS_2_MEMORY_WRITE_BIT_KHR);
                 backend.resetBindings();

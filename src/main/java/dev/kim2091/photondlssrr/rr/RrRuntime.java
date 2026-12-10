@@ -33,7 +33,7 @@ public final class RrRuntime {
     private static final RrRuntime INSTANCE = new RrRuntime();
     /** Distance from the world anchor, in blocks, at which the anchor moves to the camera and RR resets. */
     public static final double ANCHOR_RANGE_BLOCKS = 4096.0;
-    /** R2 sequence constants of the pack's jitter on X and Y. */
+    /** Constants of the older packs' R2 jitter on X and Y ({@link Jitter.Scheme#R2}). */
     public static final float JITTER_A_X = 1.3247179572f;
     public static final float JITTER_A_Y = 1.7548776662f;
 
@@ -474,17 +474,16 @@ public final class RrRuntime {
             }
             RrStatus.setIfChanged("Hit distance", hitDistanceStatus(req, s, useHitDistance));
 
-            float jx = r2(JITTER_A_X, req.frameCounter());
-            float jy = r2(JITTER_A_Y, req.frameCounter());
+            Jitter.Scheme jitter = Jitter.current();
+            float jx = jitter.x(req.frameCounter());
+            float jy = jitter.y(req.frameCounter());
             boolean useChangeMask = req.hasChangeMask() && s.changeMask() && ngx.supportsChangeMask();
             RrStatus.setIfChanged("Changed-surface mask", changeMaskStatus(req.hasChangeMask(), s, ngx, useChangeMask));
             frame.run(new RrFrame.Sources(req.colorTexture(), req.normalBuffer(), req.albedoBuffer(),
                     req.motionDepthBuffer(), req.handshakeBuffer(), req.colorTexture(), useHitDistance, useChangeMask),
-                new RrFrame.Params(req.frameCounter(), 0.5f * jx, 0.5f * jy, reset, frameTimeMs, worldToView,
-                    viewToClip),
+                new RrFrame.Params(req.frameCounter(), jx, jy, reset, frameTimeMs, worldToView, viewToClip),
                 s.invertJitterX(), s.invertJitterY());
-            FgRuntime.get().onRrFrame(req, s.invertJitterX() ? -0.5f * jx : 0.5f * jx,
-                s.invertJitterY() ? -0.5f * jy : 0.5f * jy);
+            FgRuntime.get().onRrFrame(req, s.invertJitterX() ? -jx : jx, s.invertJitterY() ? -jy : jy);
             ngx.drainLog();
             RrStatus.setIfChanged("RR", "running");
             reportTiming(now);
@@ -581,7 +580,10 @@ public final class RrRuntime {
         return "no (" + Ngx.SHIM_NAME + " is ABI " + ngx.abiVersion() + "; the mask needs ABI 4)";
     }
 
-    /** The pack's R2 jitter, frac(a * frameCounter + 0.5) * 2 - 1, in float like Iris's custom uniforms. */
+    /**
+     * The R2 jitter of packs before 2026-12-10, frac(a * frameCounter + 0.5) * 2 - 1, in float like Iris's
+     * custom uniforms (half of it is the offset in render pixels). Only {@link Jitter.Scheme#R2} uses it.
+     */
     public static float r2(float a, int frameCounter) {
         float x = a * (float) frameCounter + 0.5f;
         return (x - (float) Math.floor(x)) * 2.0f - 1.0f;

@@ -9,6 +9,7 @@ import dev.kim2091.photondlssrr.mixin.ShaderStorageBufferAccessor;
 import dev.kim2091.photondlssrr.mixin.ShaderStorageBufferHolderAccessor;
 import dev.kim2091.photondlssrr.rr.CameraView;
 import dev.kim2091.photondlssrr.rr.FrameRequest;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
@@ -35,7 +36,8 @@ import org.joml.Vector3d;
 /**
  * Glue between Iris's composite renderer and {@link RrRuntime}: finds the hooked pass, checks the pack's
  * guide buffers (bufferObject 2 and 3 relative with 8 bytes per pixel, 9 relative with 8 or more, 10
- * fixed with 16 bytes) and hands the frame over. Buffer 9 holds the specular hit distance as its third
+ * fixed with 16 or 32 bytes, its size naming the pack's jitter sequence, {@link Jitter}) and hands the
+ * frame over. Buffer 9 holds the specular hit distance as its third
  * plane when it has 12 or more bytes per pixel, and the changed-surface mask as its fourth with 16 or more. Anything unexpected turns RR off with a status line; Iris keeps rendering.
  */
 public final class IrisHook {
@@ -109,6 +111,7 @@ public final class IrisHook {
                 rt.noFrame("off: the pack has no RR guides (" + guides + ")");
                 return;
             }
+            Jitter.use(Jitter.forHandshakeBytes(handshake.size()));
 
             RenderTarget color = targets.get(0);
             int outW = color.getWidth();
@@ -198,8 +201,11 @@ public final class IrisHook {
             || normals.scaleY() > 1.0f) {
             return "render scale " + normals.scaleX() + "x" + normals.scaleY() + " is outside (0, 1]";
         }
-        if (handshake == null || handshake.relative() || handshake.size() != RrFrame.HANDSHAKE_BYTES) {
-            return "buffer " + HANDSHAKE_BUFFER + " must be a fixed 16-byte buffer";
+        if (handshake == null || handshake.relative()) {
+            return "buffer " + HANDSHAKE_BUFFER + " must be a fixed buffer of 16 or 32 bytes";
+        }
+        if (Jitter.forHandshakeBytes(handshake.size()) == null) {
+            return Jitter.unknownSize(handshake.size());
         }
         return null;
     }
