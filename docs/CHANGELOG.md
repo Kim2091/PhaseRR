@@ -89,6 +89,20 @@ See `docs/FRAME-GENERATION.md`, "Low latency". Not yet run on a GPU.
 
 ### Ray Reconstruction
 
+- Jitter: Halton (2, 3) over 72 phases, the sequence DLSS is trained on, for packs that declare it with a
+  32-byte SSBO 10 (Phase Shaders from 2026-12-10). The offsets come from a table of float bits that the pack
+  holds too (`rr/Jitter.java`, Phase Shaders' `core/jitter.glsl`), so RR, frame generation (both backends)
+  and the full-window depth use exactly the pack's offsets for every frame counter. The older R2-like
+  sequence nearly repeated every 3 to 4 frames and lost float precision as Iris's frame counter grew. In a
+  replay of real RR frames (NGX, still night scene) the pixels whose RR output follows the jitter by more
+  than 4 levels went from about 670 to 40, and above 2 levels from about 10 600 to 1 800.
+- Mixed versions: a pack with a 16-byte SSBO 10 (older Phase Shaders, other packs) keeps the R2 sequence;
+  the mod logs a warning once and Status shows "Jitter: R2 (...)". Any other size turns RR off with the
+  reason in Status. A PhaseRR older than this one accepts only 16 bytes, so with the new pack it stays off
+  ("buffer 10 must be a fixed 16-byte buffer") instead of running RR on the wrong offsets. README "Jitter".
+- `gradlew checkJitter` (part of `check` and of the offline harness): the table is the nearest float to the
+  exact Halton values, and SHA-256 digests over counters 0 to 720720 match the pack's.
+
 - RR preset choice: General > RR preset (`rrPreset` in `config/phaserr.json`) picks the Ray
   Reconstruction render preset: Default, D, E or F, the presets NGX SDK 310.9.16 lists for Ray
   Reconstruction. Default stays the default, so existing configs keep their behaviour. Both backends pass
