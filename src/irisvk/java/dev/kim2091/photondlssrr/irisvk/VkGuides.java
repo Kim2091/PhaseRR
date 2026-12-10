@@ -9,8 +9,9 @@ import net.irisshaders.iris.gl.buffer.BuiltShaderStorageInfo;
 /**
  * The pack's RR buffer contract as the Iris 1.12 hook checks it; the same rules as the OpenGL path's
  * IrisHook (bufferObject 2 and 3 relative with 8 bytes per pixel, 9 relative with 8 or more, all at one
- * scale, 10 fixed with 16 or 32 bytes, its size naming the pack's jitter, rr/Jitter). Buffer 9 holds the specular hit distance as its third plane when it
- * has 12 or more bytes per pixel, and the changed-surface mask as its fourth with 16 or more.
+ * scale, 10 fixed with 16 or 32 bytes, its size naming the pack's jitter, rr/Jitter). Buffer 9 holds the
+ * specular hit distance as its third plane when it has 12 or more bytes per pixel, and the changed-surface
+ * mask as its fourth with 16 or more.
  */
 final class VkGuides {
     static final int NORMAL_BUFFER = 2;
