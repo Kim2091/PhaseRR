@@ -7,6 +7,7 @@ import static org.lwjgl.opengl.GL30.*;
 
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.gl.DepthUpscale;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
 import java.nio.ByteBuffer;
@@ -75,8 +76,8 @@ final class DepthUpscaleCheck {
         int h = c.height();
         int rw = (int) (long) ((float) w * c.scale());
         int rh = (int) (long) ((float) h * c.scale());
-        float jx = 0.5f * RrRuntime.r2(RrRuntime.JITTER_A_X, frameCounter);
-        float jy = 0.5f * RrRuntime.r2(RrRuntime.JITTER_A_Y, frameCounter);
+        float jx = Jitter.Scheme.HALTON.x(frameCounter);
+        float jy = Jitter.Scheme.HALTON.y(frameCounter);
         FloatBuffer data = MemoryUtil.memAllocFloat(w * h);
         int tex = 0;
         try {
@@ -252,7 +253,7 @@ final class DepthUpscaleCheck {
             glBindTexture(GL_TEXTURE_2D, prevTex);
             for (int i = 0; i < 250; i++) {
                 upscale.run(new DepthUpscale.Frame(tex, w / 2, h / 2,
-                    0.5f * RrRuntime.r2(RrRuntime.JITTER_A_X, i), 0.5f * RrRuntime.r2(RrRuntime.JITTER_A_Y, i)));
+                    Jitter.Scheme.HALTON.x(i), Jitter.Scheme.HALTON.y(i)));
                 glFinish();
             }
             return "2560x1600 x0.5 GPU " + upscale.timing.describe() + ", scratch "

@@ -6,6 +6,7 @@ import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.rr.CameraView;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.PresetChoice;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrMatrices;
@@ -145,8 +146,9 @@ public final class VkRrRuntime {
                 : !s.specularHitDistance() ? "no (off in the config)"
                 : "no (Iris has not captured the camera matrices)");
 
-            float jx = RrRuntime.r2(RrRuntime.JITTER_A_X, req.frameCounter());
-            float jy = RrRuntime.r2(RrRuntime.JITTER_A_Y, req.frameCounter());
+            Jitter.Scheme jitter = Jitter.current();
+            float jx = jitter.x(req.frameCounter());
+            float jy = jitter.y(req.frameCounter());
             boolean useChangeMask = src.hasChangeMask() && s.changeMask() && ngx.supportsChangeMask();
             RrStatus.setIfChanged("Changed-surface mask",
                 RrRuntime.changeMaskStatus(src.hasChangeMask(), s, ngx, useChangeMask));
@@ -155,7 +157,7 @@ public final class VkRrRuntime {
                     src.normalBuffer(), src.albedoBuffer(), src.motionDepthBuffer(), src.handshakeBuffer(),
                     src.hasHitDistance(), false);
             }
-            frame.record(cmd, src, new RrFrame.Params(req.frameCounter(), 0.5f * jx, 0.5f * jy, reset, frameTimeMs,
+            frame.record(cmd, src, new RrFrame.Params(req.frameCounter(), jx, jy, reset, frameTimeMs,
                 worldToView, viewToClip), s.invertJitterX(), s.invertJitterY());
             ngx.drainLog();
             RrStatus.setIfChanged("RR", "running (Vulkan backend, in Minecraft's command buffer)");

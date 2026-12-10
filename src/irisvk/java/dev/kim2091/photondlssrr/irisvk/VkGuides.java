@@ -1,6 +1,6 @@
 package dev.kim2091.photondlssrr.irisvk;
 
-import dev.kim2091.photondlssrr.rr.RrFrame;
+import dev.kim2091.photondlssrr.rr.Jitter;
 
 import java.util.List;
 
@@ -9,7 +9,7 @@ import net.irisshaders.iris.gl.buffer.BuiltShaderStorageInfo;
 /**
  * The pack's RR buffer contract as the Iris 1.12 hook checks it; the same rules as the OpenGL path's
  * IrisHook (bufferObject 2 and 3 relative with 8 bytes per pixel, 9 relative with 8 or more, all at one
- * scale, 10 fixed with 16 bytes). Buffer 9 holds the specular hit distance as its third plane when it
+ * scale, 10 fixed with 16 or 32 bytes, its size naming the pack's jitter, rr/Jitter). Buffer 9 holds the specular hit distance as its third plane when it
  * has 12 or more bytes per pixel, and the changed-surface mask as its fourth with 16 or more.
  */
 final class VkGuides {
@@ -45,8 +45,11 @@ final class VkGuides {
             || normals.scaleY() > 1.0f) {
             return "render scale " + normals.scaleX() + "x" + normals.scaleY() + " is outside (0, 1]";
         }
-        if (handshake == null || handshake.relative() || handshake.size() != RrFrame.HANDSHAKE_BYTES) {
-            return "buffer " + HANDSHAKE_BUFFER + " must be a fixed 16-byte buffer";
+        if (handshake == null || handshake.relative()) {
+            return "buffer " + HANDSHAKE_BUFFER + " must be a fixed buffer of 16 or 32 bytes";
+        }
+        if (Jitter.forHandshakeBytes(handshake.size()) == null) {
+            return Jitter.unknownSize(handshake.size());
         }
         return null;
     }

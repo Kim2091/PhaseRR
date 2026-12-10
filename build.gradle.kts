@@ -106,6 +106,19 @@ tasks.register<JavaExec>("runHarness") {
     isIgnoreExitValue = false
 }
 
+// The jitter check on the CPU (no GPU, no shim): the Halton table is exact and matches Phase Shaders'
+// core/jitter.glsl bit for bit for every Iris frame counter. Part of check, so build runs it.
+val checkJitter = tasks.register<JavaExec>("checkJitter") {
+    group = "verification"
+    description = "Checks the jitter table against Halton (2, 3) and the pack's digests"
+    dependsOn(tasks.named("harnessClasses"), tasks.named("classes"))
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
+    classpath = harness.output + sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    mainClass.set("dev.kim2091.photondlssrr.harness.JitterCheck")
+    isIgnoreExitValue = false
+}
+tasks.named("check") { dependsOn(checkJitter) }
+
 // Offline harness of the Vulkan backend path: NGX DLSS-RR on a Vulkan device made with Minecraft's
 // extension set plus the ones the mod adds, fed from buffers and images the way Iris 1.12 holds them.
 tasks.register<JavaExec>("runVulkanHarness") {

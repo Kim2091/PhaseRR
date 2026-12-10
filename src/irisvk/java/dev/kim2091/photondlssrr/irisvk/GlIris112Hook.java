@@ -13,6 +13,7 @@ import dev.kim2091.photondlssrr.iris.IrisPresence;
 import dev.kim2091.photondlssrr.iris.WindowDepth;
 import dev.kim2091.photondlssrr.mixin.CompositePassAccessor;
 import dev.kim2091.photondlssrr.rr.FrameRequest;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
@@ -92,6 +93,7 @@ final class GlIris112Hook {
                 rt.noFrame("off: the pack has no RR guides (" + guides + ")");
                 return;
             }
+            Jitter.use(Jitter.forHandshakeBytes(Iris112Parts.info(handshakeBuf).size()));
 
             RenderTarget color = targets.get(0);
             int outW = color.getWidth();
