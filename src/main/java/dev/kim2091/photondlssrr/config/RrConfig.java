@@ -72,10 +72,11 @@ public final class RrConfig {
     public boolean fullWindowDepth = true;
     /** Hands the pack's changed-surface mask to RR, which drops its history where a surface is new. */
     public boolean changeMask = true;
-    /** Keeps the static terrain cells of a pack that asks for them in its mod voxel image (ptpack MOD-VOXELS.md). */
+    /**
+     * Iris 1.12: lets a pack that asks for it keep its voxel volume between frames, so the shadow pass
+     * redraws only the chunk sections that changed (the pack's shaders/voxel/mod_interop.glsl).
+     */
     public boolean modVoxels = true;
-    /** CPU time per frame, in milliseconds, the voxel upload may spend encoding sections. */
-    public float voxelBudgetMs = 2.0f;
     /** Skips the map work of item frames in Iris's shadow pass, where maps are never drawn. */
     public boolean shadowMapFrames = true;
     /** Limits and cheapens map texture updates per frame. */

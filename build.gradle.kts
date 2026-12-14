@@ -42,8 +42,15 @@ val irisVulkanJar = files(irisVulkanDir.listFiles()?.filter {
 if (irisVulkanJar.isEmpty) {
     throw GradleException("No iris-fabric-1.12*.jar in $irisVulkanDir; set iris_vulkan_dir in gradle.properties")
 }
+// Sodium, which Iris 1.12 requires: the voxel bookkeeping reads its section results and render lists.
+val sodiumJar = files(irisVulkanDir.listFiles()?.filter {
+    it.name.startsWith("sodium-fabric-") && it.name.endsWith(".jar")
+} ?: emptyList<File>())
+if (sodiumJar.isEmpty) {
+    throw GradleException("No sodium-fabric-*.jar in $irisVulkanDir (the one Iris 1.12 runs with)")
+}
 val irisvk: SourceSet by sourceSets.creating {
-    compileClasspath += sourceSets.main.get().output + irisVulkanJar +
+    compileClasspath += sourceSets.main.get().output + irisVulkanJar + sodiumJar +
         sourceSets.main.get().compileClasspath.filter { !it.name.startsWith("iris-fabric-") }
 }
 

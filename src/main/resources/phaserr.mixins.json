@@ -30,7 +30,6 @@
     "IrisRenderingPipelineMixin",
     "ShaderStorageBufferHolderAccessor",
     "ShaderStorageBufferAccessor",
-    "ClientLevelMixin",
     "GlSurfaceFgMixin",
     "MinecraftFgMixin",
     "DebugScreenEntriesAccessor",
