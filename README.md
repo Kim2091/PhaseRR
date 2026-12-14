@@ -52,8 +52,8 @@ on X11 and on Wayland (see "Frame generation" below).
 # Native shim (links nvsdk_ngx_d.lib from the SDK you point at)
 .\native\build.ps1 -NgxSdkDir C:\path\to\DLSS
 
-# Mod jar -> build\libs\phaserr-<version>.jar
-.\gradlew build
+# Mod jar -> build\libs\phaserr-<version>.jar (bundles the shims and the Iris GPU Profiler, see below)
+.\gradlew build -Pbundled_shim_dir=C:\path\to\folder\with\both\shims
 ```
 
 On Linux:
@@ -62,7 +62,7 @@ On Linux:
 # Native shim -> native/build-linux/Release/librr_shim.so (links libnvsdk_ngx.a from the SDK)
 NGX_SDK_DIR=/path/to/DLSS ./native/build.sh
 
-./gradlew build
+./gradlew build -Pbundled_shim_dir=/path/to/folder/with/both/shims
 ```
 
 The Linux shim links libstdc++ statically and exports only the `rr_` and `fg_` functions, so it depends
@@ -75,21 +75,63 @@ to `local_mods_dir`). The Iris 1.12 half (`src/irisvk`) is compiled against 1.12
 jar. With one of the two Iris jars disabled in the mods folder, point both at copies, for example
 `.\gradlew build -Plocal_mods_dir=<folder with iris 1.11.7> -Piris_vulkan_dir=<folder with iris 1.12>`.
 
+The jar bundles `rr_shim.dll` and `librr_shim.so` from `bundled_shim_dir` (a folder holding both, for
+example an unpacked release; the shims of the two systems are built on their own systems) with
+`licenses/rr_shim-binary-terms.txt`, and nests the one `iris-gpu-profiler-*.jar` found in
+`bundled_profiler_dir` (defaults to `local_mods_dir`). `-Pbundle=false` builds a jar without them for
+quick local tests; it then uses whatever shim is in `config/phaserr/`. The build excludes any
+`nvngx_*.dll` or `libnvidia-ngx-*` file from the jar. `gradlew check` runs `checkInstall`, an offline test
+of the shim copy and the download (local server, placeholder files); `-PinstallCheckReal=true` also
+downloads the real Linux files from NVIDIA into a temporary folder and checks their SHA-256.
+
 ## Install
 
-1. Copy the jar into the instance's `mods` folder.
-2. Copy `rr_shim.dll` (from the release, or `native\build\Release\rr_shim.dll` from your own build) into
-   `<instance>\minecraft\config\phaserr\`.
-3. Get `nvngx_dlssd.dll` from NVIDIA (the `lib\Windows_x86_64\rel` folder of https://github.com/NVIDIA/DLSS);
-   the mod does not ship it. Either copy it into that folder too, or set "DLL folder" in the config screen to the
-   folder that holds it (for example the SDK's `lib\Windows_x86_64\dev`), so nothing needs copying.
-   For frame generation, `nvngx_dlssg.dll` goes into the same folder.
+1. Put the PhaseRR jar in the instance's `mods` folder (remove any older PhaseRR jar).
+2. Start the game.
+3. On the first start PhaseRR shows a screen offering NVIDIA's DLSS file. Click **Download from NVIDIA**.
+   That's it: load a world with Phase Shaders and Ray Reconstruction runs, no restart needed.
 
-On Linux the steps are the same with `librr_shim.so` (from `native/build-linux/Release/`) in place of
-`rr_shim.dll`, and `libnvidia-ngx-dlssd.so.<version>` (and `libnvidia-ngx-dlssg.so.<version>` for frame
-generation) from the SDK's `lib/Linux_x86_64/rel` (or `dev`) folder in place of the DLLs; keep their
-versioned file names. A "DLL folder" setting that holds a
+What happens behind the scenes:
+
+- The jar carries the shim for Windows and Linux (`rr_shim.dll`, `librr_shim.so`) and its binary terms. On
+  every start PhaseRR copies the one for your system into `<instance>/config/phaserr/` when it is missing
+  there or differs from the one in the jar, and logs what it did. If your "DLL folder" setting points at a
+  folder that holds your own shim, that one is used and nothing is copied. To keep your own shim in
+  `config/phaserr/`, set `"useBundledShim": false` in `config/phaserr.json`.
+- The jar also carries the Iris GPU Profiler (used for bug reports) as a nested mod. If you installed the
+  profiler yourself, Fabric loads whichever copy is newer, so keep or remove yours as you like.
+- NVIDIA's DLSS files are never in the jar, the repository or a release. The download screen fetches them
+  from NVIDIA's official GitHub (https://github.com/NVIDIA/DLSS, DLSS 310.9.16, pinned to commit
+  `9981c635`), only after you click Download. Each file's size and SHA-256 are checked before it is saved
+  in `config/phaserr/` (or your "DLL folder"). By downloading you accept NVIDIA's DLSS licence, which the
+  screen links. The frame generation file (`nvngx_dlssg.dll`, `libnvidia-ngx-dlssg.so.310.9.16`) is a
+  checkbox on the same screen.
+- "Not now" leaves the game as it is: Ray Reconstruction stays off, and a chat line says so once per
+  session. Mod Menu -> PhaseRR opens the download screen again while the file is missing (without Mod
+  Menu the screen comes back on every start).
+
+| | Windows | Linux |
+|---|---|---|
+| RR file | `nvngx_dlssd.dll`, 48,343,664 bytes, SHA-256 `b49435ae...6cee` | `libnvidia-ngx-dlssd.so.310.9.16`, 48,238,232 bytes, `a5d59de1...fb96` |
+| Frame generation file | `nvngx_dlssg.dll`, 7,506,544 bytes, `8d59d49b...50c7` | `libnvidia-ngx-dlssg.so.310.9.16`, 7,391,232 bytes, `574839ca...e6f7` |
+
+The full hashes and URLs are in `src/main/java/dev/kim2091/photondlssrr/install/DlssFiles.java`.
+
+### By hand
+
+If the download does not work for you (no internet in the game, a firewall), the screen's "Show me how to
+do it by hand" button says the same as this:
+
+1. Download `nvngx_dlssd.dll` from NVIDIA's DLSS GitHub, folder `lib/Windows_x86_64/rel` of
+   https://github.com/NVIDIA/DLSS (Linux: `libnvidia-ngx-dlssd.so.<version>` from `lib/Linux_x86_64/rel`).
+   For frame generation also take `nvngx_dlssg.dll` (`libnvidia-ngx-dlssg.so.<version>`).
+2. Put the files in `<instance>/config/phaserr/`, keeping their names, or set "DLL folder" in the config
+   screen to the folder that holds them (for example the SDK's `lib/Windows_x86_64/dev`).
+3. Start the game (or load a world if it is already running).
+
+On Linux keep the versioned file names. A "DLL folder" setting that holds a
 Windows path (a config copied from a Windows install) is ignored on Linux, and the default folder is used.
+On Windows, change "DLL folder" only with the game closed (see the known issue in `docs/CHANGELOG.md`).
 
 Without the shim or the DLL the mod logs why and stays off; the game is unaffected.
 
@@ -112,8 +154,12 @@ one when every file was copied. Each copy runs only while its new file or folder
   components, no bypassing NVIDIA's limitations, NVIDIA keeps all rights.
 - The Linux `librr_shim.so` likewise contains NVIDIA object code, from the SDK's `libnvsdk_ngx.a`, and is
   distributed only under the same `licenses/rr_shim-binary-terms.txt`.
-- The mod jar contains no NVIDIA material. `nvngx_dlssd.dll`, `nvngx_dlssg.dll` and the Linux
-  `libnvidia-ngx-*.so` libraries are never shipped; users get them from NVIDIA.
+- Since 0.10.0 the mod jar carries both shims as separate files in `phaserr/natives/`, next to
+  `rr_shim-binary-terms.txt`; they stay under those terms, not Apache-2.0, and are installed into
+  `config/phaserr/` unmodified. The jar also nests the Iris GPU Profiler (Kim2091's own mod) unmodified.
+- `nvngx_dlssd.dll`, `nvngx_dlssg.dll` and the Linux `libnvidia-ngx-*.so` libraries are never shipped, in
+  the jar, the repository or any release. The mod's download screen fetches them from NVIDIA's own GitHub
+  repository after the player clicks Download; the player accepts NVIDIA's licence for them.
 - DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK. NVIDIA, NVIDIA RTX, GeForce RTX
   and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other
   countries. This mod is not sponsored or endorsed by NVIDIA.

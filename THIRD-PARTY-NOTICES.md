@@ -41,9 +41,31 @@ git blob `80756566d773cdac55179c5ae16c4495df7f73b5`).
   `libnvsdk_ngx.a` (from `lib/Linux_x86_64` of the same SDK and licence) and is treated the same way
   throughout this section. It also links libstdc++ and libgcc statically, which the GCC Runtime Library
   Exception allows with no conditions on the binary's licence. It is distributed as a separate file next to the jar, under
-  `licenses/rr_shim-binary-terms.txt` only, never under Apache-2.0. The mod jar does not contain it.
+  `licenses/rr_shim-binary-terms.txt` only, never under Apache-2.0. Since 0.10.0 the mod jar carries
+  both shims as separate, unmodified files in `phaserr/natives/`, with `rr_shim-binary-terms.txt` next to
+  them; on start the mod copies the one for the running system into `<gamedir>/config/phaserr/`. That copy
+  is the installation that section 3b of the terms allows, and the shim is still only offered as part of
+  the mod, never on its own (§4b below).
 - `nvngx_dlssd.dll` and `nvngx_dlssg.dll`, and the Linux `libnvidia-ngx-dlssd.so.*` and
-  `libnvidia-ngx-dlssg.so.*`, are never shipped; users get them from NVIDIA.
+  `libnvidia-ngx-dlssg.so.*`, are never shipped: not in the jar (the build excludes them), not in the
+  repository, not in any release asset. Users get them from NVIDIA.
+- The download screen (since 0.10.0, `install/DlssFiles.java`, `install/DlssDownloader.java`): when the
+  RR file is missing, the mod offers to fetch the files for the player from NVIDIA's own public repository,
+  https://github.com/NVIDIA/DLSS, at the commit of tag v310.9.16
+  (`9981c6350dc58c0ce21f024fd65e31e851c31689`, `lib/<platform>/rel/`; the files are plain git blobs
+  there, not Git LFS, so they come from `raw.githubusercontent.com`). Nothing is fetched before the
+  player clicks "Download from NVIDIA"; the screen says the file comes straight from NVIDIA, its size,
+  and that downloading means accepting NVIDIA's licence, with a link to `LICENSE.txt` at that commit and
+  the licence's age-of-majority condition. Each file's size and SHA-256 are pinned in the mod and checked
+  before the file is saved under its NVIDIA name; a file that fails is deleted. The bytes go from
+  NVIDIA's server to the player's disk; PhaseRR and its author never host, mirror or pass on the files.
+  The player is then the one who obtains and installs the SDK files from NVIDIA (§1a, "Install and use
+  the SDK"), as with the manual way.
+- The DLSS-RR Integration Guide §4.2 (quoted below) says the SDK's dev and rel DLLs must not be
+  "included or distributed in any public release" and that a distributable DLL comes from NVIDIA. PhaseRR
+  includes and distributes none; the download screen only automates the player's own download from
+  NVIDIA's public repository. A licence question can go to nvidia-rtx-license-questions@nvidia.com
+  (licence §19).
 - No NVIDIA check, signature verification or other technical limitation is bypassed. NGX loads and
   verifies the feature DLL itself.
 - On Minecraft's Vulkan backend (Iris 1.12) the same shim initialises NGX on Minecraft's own Vulkan
@@ -113,8 +135,8 @@ Clauses that matter, quoted from that licence:
 
 Consequences for this project:
 
-- No SDK file in git and no SDK material in the mod jar. `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are in
-  no release.
+- No SDK file in git. The mod jar holds no SDK material apart from the shims, which carry their own
+  terms. `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are in no release; players download them from NVIDIA.
 - `rr_shim.dll` is the SDK "as incorporated in object code format into a software application" (§1c):
   the mod and the shim do far more than the SDK alone (§2a), and the shim is never offered on its own
   (§4b). No SDK source is copied, so the §2b notice is not needed.
@@ -141,6 +163,14 @@ through `NGX_SDK_DIR`, linked as `nvsdk_ngx_d.lib` with the dynamic CRT, and `Ge
 narrowed to UTF-8 for error text. No file is copied; the shim is written for DLSS-RR and uses the SDK's
 public `NGX_VULKAN_*_DLSSD_*` helpers. vsdlssnr's caller-check hook (`src/caller_hook.cpp`) is not ported
 and nothing like it exists here.
+
+## Iris GPU Profiler (Kim2091's own mod, nested)
+
+Since 0.10.0 the jar nests `iris-gpu-profiler-0.4.4.jar` (mod id `iris_gpu_profiler`, author Kim2091, the
+author of PhaseRR) in `META-INF/jars/` through Fabric's jar-in-jar, so bug reports can include its GPU
+timings without a separate install. The jar is included unmodified, under its author's terms; its
+`fabric.mod.json` declares no licence. When the player installs the profiler separately too, Fabric Loader
+picks one copy (the newer version). It is not compiled against and PhaseRR's code does not call it.
 
 ## Minecraft, Fabric Loader, LWJGL
 
