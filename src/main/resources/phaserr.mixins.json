@@ -44,7 +44,8 @@
     "MapInstanceBudgetMixin",
     "ItemFrameRendererMapBudgetMixin",
     "MapRendererBudgetMixin",
-    "MinecraftMapBudgetMixin"
+    "MinecraftMapBudgetMixin",
+    "TitleScreenDlssMixin"
   ],
   "injectors": {
     "defaultRequire": 0

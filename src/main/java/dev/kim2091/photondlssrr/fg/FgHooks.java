@@ -106,7 +106,9 @@ public final class FgHooks {
 
     /** Minecraft.renderFrame, at its start. */
     public static void beginFrame() {
-        FgNotice.frame(gameFrame());
+        boolean inGame = gameFrame();
+        FgNotice.frame(inGame);
+        dev.kim2091.photondlssrr.install.DlssPrompt.frame(inGame);
         if (Backend.isVulkan()) {
             FgVkRuntime.get().beginFrame(VK_ENCODER);
         } else {
