@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
+
+**Install the jar and the shim (`librr_shim.so` / `rr_shim.dll`) from this release together.**
+
+- Steadier Ray Reconstruction: the camera jitter now follows the pattern DLSS is trained on, with packs that
+  support it. Phase Shaders from 2026-12-10 needs this version.
+- Frame generation on Minecraft's Vulkan backend, clearer generated frames, and a low latency option.
+- A choice of Ray Reconstruction preset, and motion vectors for the first-person hand, minecart blocks,
+  paintings and more.
 
 ### Shim interfaces
-
-Install the jar and the shim (`librr_shim.so` / `rr_shim.dll`) from the same build.
 
 - Frame generation ABI 5 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): low latency.
   `FG_START_LOW_LATENCY` in `fg_start_info.flags`, the new functions `fg_latency_mode`,
@@ -24,7 +30,7 @@ Install the jar and the shim (`librr_shim.so` / `rr_shim.dll`) from the same bui
 
 ### Frame generation image quality
 
-See `docs/FRAME-GENERATION.md`, "Input audit". Not yet confirmed in game. Both backends unless noted.
+See `docs/FRAME-GENERATION.md`, "Input audit". Both backends unless noted.
 
 - DLSS-G is created with the size of its depth and motion inputs. The SDK's Vulkan helper
   `NGX_VK_CREATE_DLSSG` does not pass `RenderWidth`/`RenderHeight` on, so the shim now sets
@@ -44,7 +50,8 @@ See `docs/FRAME-GENERATION.md`, "Input audit". Not yet confirmed in game. Both b
 
 ### Frame generation latency
 
-See `docs/FRAME-GENERATION.md`, "Low latency". Not yet run on a GPU.
+See `docs/FRAME-GENERATION.md`, "Low latency". In the first in-game test (Linux, RTX 5080) it ran, but the
+driver's sleep stayed near 0 ms; how much latency it saves is not confirmed.
 
 - "Low latency (Reflex)" on the Frame Generation page: Off, On (default), On + Boost.
 - Vulkan backend: NVIDIA Reflex through `VK_NV_low_latency2`. The mod adds it and `VK_KHR_present_id` to
@@ -68,7 +75,7 @@ See `docs/FRAME-GENERATION.md`, "Low latency". Not yet run on a GPU.
 ### Frame generation on the Vulkan backend
 
 - DLSS Frame Generation (2x, and 3x and 4x multi frame generation) on Minecraft's Vulkan backend with
-  Iris 1.12. Not tested on a GPU yet. The shim presents from an extra queue the mod adds to Minecraft's
+  Iris 1.12. Used in game on Linux, not yet on Windows. The shim presents from an extra queue the mod adds to Minecraft's
   graphics queue family, on a child window (X11, Windows) or subsurface (Wayland) over the game window;
   Minecraft's own swapchain stays idle while it runs. DLSS-G's inputs are built in Minecraft's command
   buffers on its own device, so nothing is shared between APIs. Motion scale, jitter and reset follow the

@@ -301,7 +301,7 @@ Frame Generation page of the config screen (all need a mode other than Off, in a
 
 ## Vulkan backend (Iris 1.12)
 
-Status: built, not run on a GPU yet. Code: `fg/FgVkRuntime`, `fg/FgVkPasses`, `fg/FgVkQueue`,
+Status: used in game on Linux (RTX 5080), not yet on Windows. Code: `fg/FgVkRuntime`, `fg/FgVkPasses`, `fg/FgVkQueue`,
 `fg/FgNotice`, the Vulkan branches of `fg/FgHooks`; mixins `MinecraftFgMixin` (shared with OpenGL),
 `VulkanGpuSurfaceFgMixin`, `VulkanDeviceFgMixin` and (Iris 1.12 config) `VulkanBackendFgQueueMixin`; one
 call in `irisvk/VkIrisHook` after DLSS-RR. The shim's present thread, pacing, MFG and DLSS-G evaluation are
@@ -437,7 +437,8 @@ Logs to check: `Vulkan backend: added queue 1 of family 0 ... for frame generati
 
 ## Low latency
 
-Status: built (shim ABI 5), not run on a GPU. The report was "frame generation works nicely, just heavy
+Status: built (shim ABI 5). In the first in-game test it ran, but the driver's sleep stayed near 0 ms, so
+its gain is not confirmed. The report it answers was "frame generation works nicely, just heavy
 on latency" (Vulkan backend, 3440x1440 at a fixed 165 Hz, vsync on, VRR off, RTX 5080, driver 620.85.02).
 
 ### Where the latency comes from
@@ -622,8 +623,8 @@ game:
 - 2x, 3x, 4x: the Status line "Frame generation" (presented and real rate, interval spread), latency on
   mouse flicks, the HUD, chat and F3 text, menus opening and closing, fast camera turns, and artefacts
   around foliage, water and particles.
-- After the input fixes ("Input audit"): install the jar and the shim together (the jar refuses a shim
-  whose frame generation ABI is not 4; on OpenGL, 0.9.0's shim still runs, with a warning, but without
+- After the input fixes ("Input audit"): install the jar and the shim together (the jar needs a shim
+  whose frame generation ABI is 5, or 4 without Reflex; on OpenGL, 0.9.0's shim still runs, with a warning, but without
   the create fix). Start with 2x, standing on open terrain.
   1. "Check FG inputs" on, turn and strafe: the inputs line must say `ok`.
   2. "Show FG input" Motion and Depth: the checks under "Diagnostics".
@@ -635,8 +636,8 @@ game:
 
 ## Risks
 
-- The Vulkan backend's path (section above) is built but not run on a GPU.
-- Never run in Minecraft yet. The hooks (`GlSurface.configure`, `blitFromTexture`, `present`,
+- The Vulkan backend's path (section above) has run in game on Linux only.
+- The OpenGL path's hooks (`GlSurface.configure`, `blitFromTexture`, `present`,
   `Minecraft.renderFrame`, `GameRenderer.render` before `GuiRenderer.render`) were read from the 26.3 jar
   with `javap`; if the swap hook does not apply, frame generation stops itself with a status line.
 - Presenting Vulkan on the window that holds the GL context worked in the harness; whether GL presents
@@ -651,7 +652,7 @@ game:
   real frame rate.
 - Effects drawn after the pack's final pass that have no motion (Physics Mod smoke and fire) move with
   the surface behind them in generated frames.
-- Low latency is built but not run on a GPU: whether the driver's Reflex sleep works on a swapchain whose
+- Low latency's gain is not confirmed: whether the driver's Reflex sleep works on a swapchain whose
   presents come from an out-of-band queue while the game renders on another (see "Low latency", "Open
   questions"). The interpolation delay itself stays.
 - VRAM: two image sets (three window-size RGBA8 images and two render-size images each), four window-size
@@ -660,7 +661,7 @@ game:
 
 ## Handoff
 
-State: all milestones built and harness-tested; nothing is tested in game. Next steps: run the in-game
+State: all milestones built and harness-tested; used in game on Linux. Next steps: run the in-game
 checks under "What to test", then tune from the Status line ("Frame generation"). Code: `fg/` (Java),
 `native/src/fg_shim.cpp`, `native/include/fg_shim.h`, the three `*FgMixin` classes, and
 `src/harness/.../FrameGenTest.java`.

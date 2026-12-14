@@ -16,13 +16,12 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 | Changed-surface mask | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
 | Voxel upload | yes | not ported | not ported |
-| Frame generation | yes | yes (not tested in game) | yes (FG shim ABI 5; 4 without Reflex) |
+| Frame generation | yes | yes (not tested in game) | yes (needs the shim of 0.10.0) |
 | Debug interop tests | yes | yes | skipped |
 
 Iris 1.12 on OpenGL and entity motion vectors with Iris 1.12 are new in 0.7.0 and not tested in game yet.
 
-Version 0.3.0 runs DLSS-RR on the real frames of Phase Shaders (then the pack branch
-`feat/20261109-dlss-rr-pack`, milestones 3 and 4): a mixin into Iris's composite renderer runs RR just before `composite4`, reads the
+Since version 0.3.0 the mod runs DLSS-RR on the real frames of Phase Shaders: a mixin into Iris's composite renderer runs RR just before `composite4`, reads the
 guides the pack's `composite3_a` compute pass writes into SSBOs 2, 3 and 9, replaces colortex0 with the
 full-resolution RR output and writes a handshake into SSBO 10. Without the handshake the pack shows its
 fallback (bilinear upscale of the render image, red square in the top right corner). Since 0.3.0 RR
@@ -188,7 +187,7 @@ With Minecraft on its Vulkan backend and the Iris 1.12 build, the mod:
   the RR mode or the RR preset changes, frees them when a dimension or pack has no RR guides, and resets RR's history on
   a pack reload or a teleport.
 
-Frame generation runs on the Vulkan backend too (not tested on a GPU yet): the mod adds a queue to
+Frame generation runs on the Vulkan backend too (used in game on Linux; not yet in game on Windows): the mod adds a queue to
 Minecraft's graphics family for its present thread, builds DLSS-G's inputs in Minecraft's own command
 buffers, skips Minecraft's swapchain acquire and present while it runs, and presents on a child surface
 over the game window. It needs the shim from the same build (frame generation ABI 5; an ABI 4 shim runs
@@ -371,15 +370,15 @@ current `gl_ModelViewMatrix` like `gl_Vertex`, and then through the previous cam
 screen position. Vertices of parts without history (first frame seen, untracked geometry, "Entity
 motion vectors" off, RR not ready) have w = 0. A pack that does not declare the attribute is unaffected.
 
-What the mod tracks (main level pass and, after 0.9.0, the first-person hand pass; never the shadow pass
+What the mod tracks (main level pass and, since 0.10.0, the first-person hand pass; never the shadow pass
 or GUIs), each keyed by the entity, the block entity's position or the hand pass:
 
 | Geometry | How | Examples |
 |---|---|---|
 | Model parts (`ModelPart.compile`, vanilla and Sodium's cuboid writer) | each part's pose delta, parts told apart by identity and occurrence | mobs and players (limbs, heads), armour stands, boats, minecarts, arrows, tridents, chests, shulker boxes, bells, the enchanting and lectern books, conduits, banners, decorated pots, skulls, beds, the first-person arm |
 | Item submits | pose delta per submit, numbered in submit order | item entities, items in frames and on campfires, held items (third and first person), thrown snowballs and pearls, glints |
-| Block model submits (after 0.9.0) | pose delta per submit as the group builds it | a minecart's block, TNT minecarts, the block an enderman holds |
-| Custom geometry submits (after 0.9.0) | pose delta per submit as the group builds it | experience orbs, the fishing line, guardian beams, the dragon's death beams, paintings |
+| Block model submits (since 0.10.0) | pose delta per submit as the group builds it | a minecart's block, TNT minecarts, the block an enderman holds |
+| Custom geometry submits (since 0.10.0) | pose delta per submit as the group builds it | experience orbs, the fishing line, guardian beams, the dragon's death beams, paintings |
 
 Not tracked (w = 0): moving blocks (falling blocks, the blocks pistons push), which Iris draws in its
 terrain format, without the attribute; leashes, name tags and sign text, entity shadows, particles; a
