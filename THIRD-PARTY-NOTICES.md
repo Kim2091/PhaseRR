@@ -215,7 +215,8 @@ Clauses that matter, quoted from the GNU LGPL version 3 (29 June 2007):
   use are covered by this License. ..."
 
 For the Vulkan backend the mod also compiles, in its own source set (`src/irisvk`), against the Iris 1.12
-build (`iris-fabric-1.12.0-snapshot+mc26.3`, branch `26.3-new`, also `LGPL-3.0-only`), not bundled. It
+build (since 0.10.0 the public `iris-fabric-1.12.3+mc26.3` from Modrinth, before that the
+`iris-fabric-1.12.0-snapshot+mc26.3` build of branch `26.3-new`; both `LGPL-3.0-only`), not bundled. It
 mixes into `CompositeRenderer.renderAll` (a `@WrapOperation` on its first `Iterator.next`, the loop over
 the passes, read from the 1.12 jar with `javap -c`) and calls Iris's public `VulkanCommandBridge`
 (`getDevice`, `encoder`, `commandBuffer`), `Iris.getRenderBackend().sync(...)`, `resetBindings()`,

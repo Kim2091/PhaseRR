@@ -18,6 +18,11 @@
   load after the download, without a restart: NGX was never started without the file, so nothing has to be
   shut down (the Windows hang below is not touched).
 - `gradlew check` runs `checkInstall`, an offline test of the shim copy and the download.
+- Built against the public Iris 1.12.3 (with Sodium 0.9.4), the versions players get from Modrinth; the
+  start-up warning "built for 1.12.0" is gone there. Every Iris and Sodium class, field and injection
+  point the mod uses is the same in 1.12.3 as in the 1.12.0 snapshot (checked with `javap`; 1.12.3 only
+  adds `Iris.saveShaderPackConfig`). On the 1.12.0 snapshot the log now says "built for 1.12.3"; RR still
+  runs there.
 
 - Steadier Ray Reconstruction: the camera jitter now follows the pattern DLSS is trained on, with packs that
   support it. Phase Shaders from 2026-12-10 needs this version.
