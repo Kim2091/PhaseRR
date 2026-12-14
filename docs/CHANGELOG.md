@@ -10,6 +10,13 @@
 - A choice of Ray Reconstruction preset, and motion vectors for the first-person hand, minecart blocks,
   paintings and more.
 
+Tested: Linux in game; Windows with the offline tests on an RTX 5080 Laptop GPU (Ray Reconstruction on
+both backends, frame generation 2x, 3x and 4x on OpenGL, Vulkan validation clean).
+
+Known issue (Windows, since 0.8.0): NVIDIA's `NVSDK_NGX_VULKAN_Shutdown1` never returns on Windows. The
+mod calls it only on the OpenGL backend when DLL folder, shim folder, Vulkan validation or verbose NGX log
+is changed in game, so change those with the game closed (edit `config/phaserr.json`) and restart.
+
 ### Shim interfaces
 
 - Frame generation ABI 5 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): low latency.
