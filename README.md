@@ -15,7 +15,7 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 | Entity motion vectors | yes | yes | yes |
 | Changed-surface mask | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
-| Voxel upload | yes | not ported | not ported |
+| Faster shadow pass (voxels kept) | no | yes | yes |
 | Frame generation | yes | yes (not tested in game) | yes (needs the shim of 0.10.0) |
 | Debug interop tests | yes | yes | skipped |
 
@@ -174,7 +174,7 @@ About shows the version, the NVIDIA attribution and the licence lines.
 Mod Menu -> PhaseRR:
 
 - General: Enabled, RR mode (Auto follows the pack's DLSS-RR Mode), RR preset (see below), Bypass RR
-  (A/B against the pack's fallback), Entity motion vectors, Changed-surface mask, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
+  (A/B against the pack's fallback), Entity motion vectors, Changed-surface mask, Full-window depth, Faster shadow pass, Skip map work
   in shadows (item frames skip their map's state, texture upload and item model in Iris's shadow pass,
   where Iris never draws maps; the frames still cast shadows), Map texture budget and Map updates per
   frame (map updates that resend the same colours are skipped, and at most that many real updates run per
@@ -203,7 +203,7 @@ the feature on the next frame, as a mode change does. If NGX will not create the
 preset, the mod creates it with Default instead, logs a warning and shows the fallback in the "RR preset"
 and "RR feature" status lines; it stays on Default until the setting changes.
 
-While Enabled, Entity motion vectors, Full-window depth or Voxel upload is on, its button reads "On" and
+While Enabled, Entity motion vectors, Full-window depth or Faster shadow pass is on, its button reads "On" and
 the feature's live status, for example "On - running" or "On - off: the pack has no RR guides (...)", so a
 setting that is on but not running shows it in game; the tooltip has the whole line.
 
@@ -241,8 +241,7 @@ without Reflex). With the driver's `VK_NV_low_latency2` the mod adds it and `VK_
 Minecraft's device for NVIDIA Reflex (see "Low latency" under "Frame generation"). See "Vulkan backend"
 in `docs/FRAME-GENERATION.md`.
 
-Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
-not written, so Phase Shaders' Voxel Source Auto keeps its own voxels), full-window depth, and
+Not ported to the Vulkan backend yet, each off with a Status line and a log line: full-window depth, and
 the Debug tests that check the OpenGL interop. Entity motion vectors work on both backends (see "The vertex
 attribute the mod adds").
 
@@ -254,7 +253,7 @@ uses: RR at the start of the hook pass (default `composite4`), with colortex0's 
 (`GlTexture.glId()` of the render target side the hooked pass reads) and the GL buffers of SSBOs 2, 3, 9
 and 10 (`GlBuffer.handle()` of `IrisRenderingPipeline.getStorageBuffers().getBuffer(i)`), the same buffer
 contract and the same handshake. Full-window depth resamples Minecraft's main depth texture after Iris
-1.12's final pass, as with 1.11.7. Voxel upload is not ported to Iris 1.12 (Status "Voxels" says so).
+1.12's final pass, as with 1.11.7. The faster shadow pass runs on both backends.
 Status "Backend" says which path runs.
 
 `.\gradlew runVulkanHarness` runs the Vulkan path outside the game: a device made with Minecraft 26.3's
@@ -377,16 +376,34 @@ The Status line "Jitter" shows the sequence in use. `gradlew checkJitter` (part 
 runs it) proves the table exact and compares SHA-256 digests over counters 0 to 720720 with the pack's
 `tools/jitter_table.py --check`.
 
-## Voxel upload
+## Faster shadow pass (voxels kept between frames)
 
-For a pack that asks for it (Phase Shaders with Ray Tracing > Voxel Source: Mod (Auto)) the mod keeps the voxel
-volume's static terrain cells up to date in the pack's Iris custom image `modVoxelImg`, so the pack no
-longer needs the shadow pass to redraw the terrain every frame. The contract (image, the interop words in
-`bufferObject.0`, the cell encoding, the handshake) is Phase Shaders' `docs/design/MOD-VOXELS.md`. The mod
-reads blocks from the client level, encodes sections on the CPU within "Voxel upload budget (ms)" per
-frame, and decodes them into the image with one compute dispatch at the start of Iris's shadow pass.
-Only sections that load, unload, change or enter the volume as the camera moves are uploaded. Without
-the image the feature stays off and says why in Status.
+Iris 1.12, OpenGL and Vulkan. A pack that traces a voxel volume built in Iris's shadow pass (Phase Shaders
+with Ray Tracing > Voxel Source: Mod (Auto), its default) normally redraws every terrain section the shadow
+camera sees, every frame. With this setting on, the pack keeps the volume between frames and Iris's shadow
+pass draws only the chunk sections whose voxels must be written again: sections that were rebuilt
+(a block changed, a chunk loaded or unloaded), sections the camera's move brought into the volume, sections
+with block entities that write voxels (chests, banners), and a slow refresh of every kept section (every
+4 s, for weather and season colours). Block entities and entities still draw. The contract (the interop
+words in `bufferObject.0`, the handshake, the modes) is Phase Shaders' `docs/design/MOD-VOXELS.md`:
+
+- At the start of each frame (`IrisRenderingPipeline.beginLevelRendering`, before the pack's shadow
+  computes) the mod writes the handshake (frame counter, camera block, mode) and the list of sections the
+  pack empties: `vkCmdUpdateBuffer` on Minecraft's command buffer on Vulkan, `glNamedBufferSubData` on
+  OpenGL.
+- Sodium's `RenderSectionManager.updateSectionInfo` tells it which sections changed; during Iris's shadow
+  pass it clears the geometry flag of the other sections in Sodium's render lists, so their terrain is
+  not drawn.
+- Whenever it is unsure (first frame, new shader pipeline, new world, a teleport, a frame without a
+  handshake, more than 8192 changed sections) it asks for a full rebuild, which draws everything as
+  without the mod. The pack checks the handshake every frame and falls back by itself when it is
+  missing or stale.
+
+It acts only on a pack whose `bufferObject.0` has at least 65664 bytes and an Iris custom image
+`voxelImg`; anything else leaves the shadow pass untouched. Status "Voxels" says whether it runs, and
+"Voxel stats" (also logged every 10 s) counts kept and full frames, sections emptied, drawn and skipped
+per frame, and the handshake's CPU time. Iris 1.11.7 is not supported (the pack builds its volume in the
+shadow pass there).
 
 ## Full-window depth
 

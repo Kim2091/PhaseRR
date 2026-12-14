@@ -177,9 +177,7 @@ picks one copy (the newer version). It is not compiled against and PhaseRR's cod
 - LWJGL 3.4.3 (BSD-3-Clause) is used from the game's classpath (`lwjgl`, `lwjgl-opengl`,
   `lwjgl-vulkan`, `lwjgl-sdl`). It is not bundled in the jar.
 - Fabric Loader and Fabric Loom (Apache-2.0) are build/runtime dependencies, not bundled.
-- Minecraft is used only through mixins and its public classes; no game code is copied. The voxel
-  upload mixes into `ClientLevel` (`@Inject` at the head of `sendBlockUpdated`,
-  `setSectionDirtyWithNeighbors`, `setSectionRangeDirty`, `onChunkLoaded` and `unload`).
+- Minecraft is used only through mixins and its public classes; no game code is copied.
 
 ## Mod Menu (MIT) and Cloth Config (LGPL-3.0)
 
@@ -194,11 +192,14 @@ The mod compiles against the installed Iris jar (compile-only, not bundled) and 
 `IrisVertexFormats` (a `@WrapOperation` in its static initializer that appends one element to the
 ENTITY format), `IrisRenderingPipeline.finalizeLevelRendering` (an `@Inject` after its
 `renderFinalPass` call, for the full-window depth; the call order was read with `javap -c`) and `vertices.sodium.ModelToEntityVertexSerializer` (an `@Inject` at the end of
-`serialize`) at runtime. For the voxel upload it reads `IrisRenderingPipeline.customImages` (field
-accessor), injects at the head of `IrisRenderingPipeline.renderShadows`, and calls Iris's public
-`WorldRenderingSettings.getBlockStateIds()`, `GlImage.getName()`/`getId()`, `CameraUniforms` and
-`SystemTimeUniforms`; the order of calls in `ShadowRenderer.renderShadows` (the sampler and atlas it binds
-for terrain, where it checks `shouldRenderTerrain`) was read with `javap -c` for interoperation. Field and method names, and how Iris binds vertex attributes and carries
+`serialize`) at runtime. For the voxel handshake (Iris 1.12) it reads `IrisRenderingPipeline.customImages`
+(field accessor), injects at the head of `IrisRenderingPipeline.beginLevelRendering`, and calls Iris's
+public `getStorageBuffers()`, `CustomImage.getName()`/`image()`, `WorldRenderingSettings.getBlockStateIds()`,
+`CameraUniforms`, `SystemTimeUniforms`, `ShadowRenderingState`, `VulkanCommandBridge` and the render
+backend's `sync`; the order of `beginLevelRendering` (the shadow computes before the begin passes) and
+of `ShadowRenderer.renderShadows`, and how Iris keeps Sodium's shadow render lists
+(`MixinRenderSectionManagerShadow`: rebuilt every shadow pass), were read from the 1.12.3 jar with a
+decompiler for interoperation. Field and method names, and how Iris binds vertex attributes and carries
 `entityId` from submit to vertex time, were read from the 1.11.7 jar with `javap` for interoperation.
 The entity motion mixins are the mod's own code, modelled on that design; no Iris code is copied. The
 licence is declared as `LGPL-3.0-only` in Iris's `fabric.mod.json` (the jar ships no licence file).
@@ -241,7 +242,12 @@ locals were read from the 26.3 jar with `javap -c -l`.
 
 ## Sodium (Polyform-Shield-1.0.0)
 
-Not a compile dependency and not bundled. The class and method names of Sodium 0.9.2's entity cuboid
+Compile-only for the Iris 1.12 half (the Sodium jar Iris 1.12 runs with), not bundled. For the voxel
+handshake the mod mixes into `RenderSectionManager.updateSectionInfo` (an `@Inject` at its head, to learn
+which chunk sections changed) and `ChunkRenderList.add` (a `@Redirect` of its section-flags read, which
+clears the geometry flag of sections whose terrain the shadow pass skips), and reads `RenderSection`,
+`RenderRegion` and `BuiltSectionInfo` through their public members; those classes were read from the
+0.9.4 jar with a decompiler for interoperation. The class and method names of Sodium 0.9.2's entity cuboid
 path (`mixin.features.render.entity.CubeMixin` and `ModelPartMixin`, `BufferBuilderMixin.push`,
 `render.immediate.model.EntityRenderer`) were read with `javap` only to learn which vertex writes the
 mod has to cover; the mod hooks Minecraft's `ModelPart.compile` and Iris's serializer, not Sodium. No
@@ -260,10 +266,10 @@ The mod distributes no part of Sodium and does not compete with it.
 
 ## ptpack (Kim2091's own shaderpack, LicenseRef-Proprietary)
 
-The voxel cell writer's GLSL (`voxel/CellWriter.java`) reproduces ptpack's own `tileMeanColour`,
-`albedoCorrectSrgb`, the sRGB transfer functions and `cellPack`, so the mod writes the same cells as the
-pack's shadow pass. Both projects belong to the same author; the functions are shared on purpose as part
-of the interface in ptpack's `docs/design/MOD-VOXELS.md`. No other shaderpack's code is used.
+The voxel handshake (`irisvk/ModVoxels.java`) follows the interface in ptpack's
+`docs/design/MOD-VOXELS.md` and repeats the pack's box formulas (the volume's box, `cascadeLoCell`) and
+block id bits, so the mod picks the sections the pack's shadow pass must redraw. Both projects belong to
+the same author; the formulas are shared on purpose. No shaderpack code is used.
 
 ## Physics Mod Pro (all rights reserved)
 
