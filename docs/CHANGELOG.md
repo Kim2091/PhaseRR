@@ -24,6 +24,17 @@
   adds `Iris.saveShaderPackConfig`). On the 1.12.0 snapshot the log now says "built for 1.12.3"; RR still
   runs there.
 
+- **Faster shadow pass** (setting "Faster shadow pass", on by default) with shader packs that ask for it,
+  such as Phase Shaders 0.3.0: the pack keeps its voxel volume from frame to frame, and the shadow pass
+  redraws only the chunk sections that changed (blocks placed or broken, chunks loaded, sections the
+  camera's move brings into the volume, sections with chests and other block entities, and every section
+  once every 4 seconds). At the start of each frame the mod tells the pack which sections to empty; with
+  any other pack, or when the mod cannot write that list, the pack builds its volume as before in the same
+  frame. For Iris 1.12 with Sodium 0.9, Vulkan and OpenGL backends (tested in game on Vulkan only). On the
+  bench laptop (RTX 5080 Laptop GPU, Vulkan, Ray Reconstruction on) the frame went from 22.0 to 18.1 ms on
+  a hill and from 24.4 to 20.2 ms in a village (45 -> 55 and 41 -> 50 FPS); the picture matches at 1:1.
+- Removed: the old voxel encoder for Iris 1.11 (full cubes written on the CPU) and its "Voxel budget"
+  setting.
 - Steadier Ray Reconstruction: the camera jitter now follows the pattern DLSS is trained on, with packs that
   support it. Phase Shaders from 2026-12-10 needs this version.
 - Frame generation on Minecraft's Vulkan backend, clearer generated frames, and a low latency option.
