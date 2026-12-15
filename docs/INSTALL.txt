@@ -1,0 +1,26 @@
+PhaseRR 0.10.0 (Windows and Linux)
+
+1. Put phaserr-0.10.0.jar in .minecraft/mods (remove any older PhaseRR jar).
+2. Start the game.
+3. PhaseRR shows a screen offering NVIDIA's DLSS file. Click "Download from NVIDIA".
+   Then load a world with Phase Shaders. Mod Menu > PhaseRR should show "Enabled: On - running".
+
+The jar already contains the shim (rr_shim.dll / librr_shim.so) and copies it into
+.minecraft/config/phaserr/ by itself; you no longer copy it by hand. It also contains the
+Iris GPU Profiler for bug reports.
+
+NVIDIA's DLSS files are not part of PhaseRR. The download screen fetches them from NVIDIA's
+official GitHub (github.com/NVIDIA/DLSS, DLSS 310.9.16), checks their SHA-256 and saves them in
+.minecraft/config/phaserr/. By downloading you accept NVIDIA's DLSS licence (linked on the screen).
+"Not now" keeps the game running with Ray Reconstruction off; Mod Menu > PhaseRR offers the
+download again.
+
+By hand, if the download does not work for you:
+- Windows: download nvngx_dlssd.dll (and nvngx_dlssg.dll for frame generation) from
+  github.com/NVIDIA/DLSS, folder lib/Windows_x86_64/rel.
+- Linux: download libnvidia-ngx-dlssd.so.<version> (and libnvidia-ngx-dlssg.so.<version>) from
+  github.com/NVIDIA/DLSS, folder lib/Linux_x86_64/rel.
+Put them in .minecraft/config/phaserr/ and keep their file names.
+
+The shim contains NVIDIA DLSS / NGX SDK object code and is not under Apache-2.0; see
+rr_shim-binary-terms.txt (also inside the jar, and copied next to the shim).

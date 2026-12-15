@@ -14,6 +14,7 @@ import dev.kim2091.photondlssrr.fg.FgLowLatency;
 import dev.kim2091.photondlssrr.fg.FgMode;
 import dev.kim2091.photondlssrr.fg.FgRuntime;
 import dev.kim2091.photondlssrr.fg.FgSettings;
+import dev.kim2091.photondlssrr.install.BundledShim;
 import dev.kim2091.photondlssrr.iris.ShadowMapFrames;
 import dev.kim2091.photondlssrr.iris.WindowDepth;
 import dev.kim2091.photondlssrr.map.MapTextureBudget;
@@ -43,6 +44,13 @@ public final class RrConfig {
      * ignored on Linux.
      */
     public String dllDir = "";
+    /**
+     * On: the shim bundled in the jar is copied into config/phaserr when it is missing there or differs. Off:
+     * a shim already in config/phaserr is kept as it is (for your own builds).
+     */
+    public boolean useBundledShim = true;
+    /** Whether the NVIDIA download screen was shown once at start; Mod Menu still offers it. */
+    public boolean dlssDownloadOffered = false;
     public boolean vulkanValidation = false;
     public boolean ngxVerboseLog = false;
     public int overlaySeconds = 20;
@@ -64,10 +72,11 @@ public final class RrConfig {
     public boolean fullWindowDepth = true;
     /** Hands the pack's changed-surface mask to RR, which drops its history where a surface is new. */
     public boolean changeMask = true;
-    /** Keeps the static terrain cells of a pack that asks for them in its mod voxel image (ptpack MOD-VOXELS.md). */
+    /**
+     * Iris 1.12: lets a pack that asks for it keep its voxel volume between frames, so the shadow pass
+     * redraws only the chunk sections that changed (the pack's shaders/voxel/mod_interop.glsl).
+     */
     public boolean modVoxels = true;
-    /** CPU time per frame, in milliseconds, the voxel upload may spend encoding sections. */
-    public float voxelBudgetMs = 2.0f;
     /** Skips the map work of item frames in Iris's shadow pass, where maps are never drawn. */
     public boolean shadowMapFrames = true;
     /** Limits and cheapens map texture updates per frame. */
@@ -159,8 +168,17 @@ public final class RrConfig {
         } catch (IOException e) {
             RrLog.warn("Could not create " + defaultDllDir() + ": " + e);
         }
+        installBundledShim();
         save();
         apply();
+    }
+
+    /** Copies the shim of this jar into config/phaserr, unless the player keeps their own (BundledShim). */
+    private static void installBundledShim() {
+        Path own = current.resolvedDllDir();
+        BundledShim.ensure(BundledShim.jar(), Ngx.SHIM_NAME, defaultDllDir(),
+            own.toAbsolutePath().normalize().equals(defaultDllDir().toAbsolutePath().normalize()) ? null : own,
+            current.useBundledShim);
     }
 
     public static void save() {

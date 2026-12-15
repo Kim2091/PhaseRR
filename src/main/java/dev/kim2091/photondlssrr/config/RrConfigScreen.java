@@ -92,14 +92,6 @@ public final class RrConfigScreen {
             .setTooltipSupplier(v -> live("phaserr.config.mod_voxels.tooltip", "Voxels"))
             .setSaveConsumer(v -> cfg.modVoxels = v)
             .build());
-        general.addEntry(eb.startFloatField(Component.translatable("phaserr.config.voxel_budget"),
-                cfg.voxelBudgetMs)
-            .setDefaultValue(2.0f)
-            .setMin(0.25f)
-            .setMax(20.0f)
-            .setTooltip(Component.translatable("phaserr.config.voxel_budget.tooltip"))
-            .setSaveConsumer(v -> cfg.voxelBudgetMs = v)
-            .build());
         general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.shadow_map_frames"),
                 cfg.shadowMapFrames)
             .setDefaultValue(true)

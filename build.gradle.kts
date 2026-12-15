@@ -42,10 +42,47 @@ val irisVulkanJar = files(irisVulkanDir.listFiles()?.filter {
 if (irisVulkanJar.isEmpty) {
     throw GradleException("No iris-fabric-1.12*.jar in $irisVulkanDir; set iris_vulkan_dir in gradle.properties")
 }
+// Sodium, which Iris 1.12 requires: the voxel bookkeeping reads its section results and render lists.
+val sodiumJar = files(irisVulkanDir.listFiles()?.filter {
+    it.name.startsWith("sodium-fabric-") && it.name.endsWith(".jar")
+} ?: emptyList<File>())
+if (sodiumJar.isEmpty) {
+    throw GradleException("No sodium-fabric-*.jar in $irisVulkanDir (the one Iris 1.12 runs with)")
+}
 val irisvk: SourceSet by sourceSets.creating {
-    compileClasspath += sourceSets.main.get().output + irisVulkanJar +
+    compileClasspath += sourceSets.main.get().output + irisVulkanJar + sodiumJar +
         sourceSets.main.get().compileClasspath.filter { !it.name.startsWith("iris-fabric-") }
 }
+
+// Bundled into the jar, so the player installs one file:
+// - the shims of both systems (rr_shim.dll, librr_shim.so) with their binary terms, under phaserr/natives/;
+//   the mod copies the one for the running system into config/phaserr on start. They come from
+//   bundled_shim_dir (a release folder or your own build), never from the repo.
+// - the Iris GPU Profiler as a nested mod (Fabric jar-in-jar, META-INF/jars/), taken from
+//   bundled_profiler_dir (defaults to local_mods_dir).
+// -Pbundle=false builds a jar without them (the mod then uses whatever shim is in config/phaserr).
+// NVIDIA's DLSS libraries are never bundled; the mod offers to download them from NVIDIA.
+val bundle = providers.gradleProperty("bundle").orElse("true").get().toBoolean()
+val shimNames = listOf("rr_shim.dll", "librr_shim.so")
+val bundledShims = if (!bundle) files() else {
+    val dir = providers.gradleProperty("bundled_shim_dir").orNull?.let { file(it) }
+        ?: throw GradleException("Set bundled_shim_dir to the folder with rr_shim.dll and librr_shim.so, or build with -Pbundle=false")
+    val missing = shimNames.filter { !dir.resolve(it).isFile }
+    if (missing.isNotEmpty()) {
+        throw GradleException("bundled_shim_dir $dir lacks ${missing.joinToString()}")
+    }
+    files(shimNames.map { dir.resolve(it) })
+}
+val bundledProfiler: File? = if (!bundle) null else {
+    val dir = file(providers.gradleProperty("bundled_profiler_dir").orElse(localMods.path).get())
+    val match = dir.listFiles()?.filter { it.name.startsWith("iris-gpu-profiler-") && it.name.endsWith(".jar") }
+        ?: emptyList()
+    if (match.size != 1) {
+        throw GradleException("Need exactly one iris-gpu-profiler-*.jar in $dir (found ${match.size}); set bundled_profiler_dir")
+    }
+    match[0]
+}
+val nestedJars = bundledProfiler?.let { "[{\"file\": \"META-INF/jars/${it.name}\"}]" } ?: "[]"
 
 tasks.jar {
     from(irisvk.output)
@@ -53,6 +90,21 @@ tasks.jar {
     from(files("LICENSE", "NOTICE")) {
         into("META-INF")
     }
+    from(bundledShims) {
+        into("phaserr/natives")
+    }
+    if (bundle) {
+        from(file("licenses/rr_shim-binary-terms.txt")) {
+            into("phaserr/natives")
+        }
+    }
+    bundledProfiler?.let { p ->
+        from(p) {
+            into("META-INF/jars")
+        }
+    }
+    // NVIDIA's own libraries must never end up in the jar.
+    exclude("**/nvngx_*.dll", "**/libnvidia-ngx-*")
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -62,8 +114,9 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.processResources {
     inputs.property("version", project.version)
+    inputs.property("jars", nestedJars)
     filesMatching("fabric.mod.json") {
-        expand(mapOf("version" to project.version))
+        expand(mapOf("version" to project.version, "jars" to nestedJars))
     }
 }
 
@@ -117,7 +170,22 @@ val checkJitter = tasks.register<JavaExec>("checkJitter") {
     mainClass.set("dev.kim2091.photondlssrr.harness.JitterCheck")
     isIgnoreExitValue = false
 }
-tasks.named("check") { dependsOn(checkJitter) }
+// The install checks on the CPU, offline: the bundled-shim copy and the NVIDIA download (size and SHA-256
+// check, temporary names, failures) against a local HTTP server with placeholder files. Part of check.
+// -PinstallCheckReal=true also fetches the real Linux files from NVIDIA's GitHub into a temporary folder.
+val checkInstall = tasks.register<JavaExec>("checkInstall") {
+    group = "verification"
+    description = "Checks the bundled-shim copy and the DLSS download offline"
+    dependsOn(tasks.named("harnessClasses"), tasks.named("classes"))
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(25)) })
+    classpath = harness.output + sourceSets.main.get().output + sourceSets.main.get().compileClasspath
+    mainClass.set("dev.kim2091.photondlssrr.harness.InstallCheck")
+    if (providers.gradleProperty("installCheckReal").orElse("false").get().toBoolean()) {
+        args("--real")
+    }
+    isIgnoreExitValue = false
+}
+tasks.named("check") { dependsOn(checkJitter, checkInstall) }
 
 // Offline harness of the Vulkan backend path: NGX DLSS-RR on a Vulkan device made with Minecraft's
 // extension set plus the ones the mod adds, fed from buffers and images the way Iris 1.12 holds them.

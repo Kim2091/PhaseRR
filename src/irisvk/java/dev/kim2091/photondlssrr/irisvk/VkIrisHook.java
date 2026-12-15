@@ -206,8 +206,6 @@ public final class VkIrisHook {
         announced = true;
         RrStatus.set("Backend", "Vulkan (Iris " + IrisPresence.version() + "): DLSS-RR runs in Minecraft's own "
             + "device and command buffer; handshake (SSBO 10) on");
-        RrStatus.set("Voxels", "off: voxel upload is not ported to the Vulkan backend yet (the pack keeps its shadow-pass "
-            + "voxels; SSBO 0 is left alone)");
         RrStatus.set("Full-window depth", "off: not ported to the Vulkan backend yet");
     }
 

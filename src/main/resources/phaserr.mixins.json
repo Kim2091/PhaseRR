@@ -30,7 +30,6 @@
     "IrisRenderingPipelineMixin",
     "ShaderStorageBufferHolderAccessor",
     "ShaderStorageBufferAccessor",
-    "ClientLevelMixin",
     "GlSurfaceFgMixin",
     "MinecraftFgMixin",
     "DebugScreenEntriesAccessor",
@@ -44,7 +43,8 @@
     "MapInstanceBudgetMixin",
     "ItemFrameRendererMapBudgetMixin",
     "MapRendererBudgetMixin",
-    "MinecraftMapBudgetMixin"
+    "MinecraftMapBudgetMixin",
+    "TitleScreenDlssMixin"
   ],
   "injectors": {
     "defaultRequire": 0

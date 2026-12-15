@@ -15,7 +15,7 @@ backend Minecraft runs on. This is a free, non-commercial alpha; see "Licensing"
 | Entity motion vectors | yes | yes | yes |
 | Changed-surface mask | yes | yes | yes |
 | Full-window depth | yes | yes | not ported |
-| Voxel upload | yes | not ported | not ported |
+| Faster shadow pass (voxels kept) | no | yes | yes |
 | Frame generation | yes | yes (not tested in game) | yes (needs the shim of 0.10.0) |
 | Debug interop tests | yes | yes | skipped |
 
@@ -52,8 +52,8 @@ on X11 and on Wayland (see "Frame generation" below).
 # Native shim (links nvsdk_ngx_d.lib from the SDK you point at)
 .\native\build.ps1 -NgxSdkDir C:\path\to\DLSS
 
-# Mod jar -> build\libs\phaserr-<version>.jar
-.\gradlew build
+# Mod jar -> build\libs\phaserr-<version>.jar (bundles the shims and the Iris GPU Profiler, see below)
+.\gradlew build -Pbundled_shim_dir=C:\path\to\folder\with\both\shims
 ```
 
 On Linux:
@@ -62,7 +62,7 @@ On Linux:
 # Native shim -> native/build-linux/Release/librr_shim.so (links libnvsdk_ngx.a from the SDK)
 NGX_SDK_DIR=/path/to/DLSS ./native/build.sh
 
-./gradlew build
+./gradlew build -Pbundled_shim_dir=/path/to/folder/with/both/shims
 ```
 
 The Linux shim links libstdc++ statically and exports only the `rr_` and `fg_` functions, so it depends
@@ -75,21 +75,63 @@ to `local_mods_dir`). The Iris 1.12 half (`src/irisvk`) is compiled against 1.12
 jar. With one of the two Iris jars disabled in the mods folder, point both at copies, for example
 `.\gradlew build -Plocal_mods_dir=<folder with iris 1.11.7> -Piris_vulkan_dir=<folder with iris 1.12>`.
 
+The jar bundles `rr_shim.dll` and `librr_shim.so` from `bundled_shim_dir` (a folder holding both, for
+example an unpacked release; the shims of the two systems are built on their own systems) with
+`licenses/rr_shim-binary-terms.txt`, and nests the one `iris-gpu-profiler-*.jar` found in
+`bundled_profiler_dir` (defaults to `local_mods_dir`). `-Pbundle=false` builds a jar without them for
+quick local tests; it then uses whatever shim is in `config/phaserr/`. The build excludes any
+`nvngx_*.dll` or `libnvidia-ngx-*` file from the jar. `gradlew check` runs `checkInstall`, an offline test
+of the shim copy and the download (local server, placeholder files); `-PinstallCheckReal=true` also
+downloads the real Linux files from NVIDIA into a temporary folder and checks their SHA-256.
+
 ## Install
 
-1. Copy the jar into the instance's `mods` folder.
-2. Copy `rr_shim.dll` (from the release, or `native\build\Release\rr_shim.dll` from your own build) into
-   `<instance>\minecraft\config\phaserr\`.
-3. Get `nvngx_dlssd.dll` from NVIDIA (the `lib\Windows_x86_64\rel` folder of https://github.com/NVIDIA/DLSS);
-   the mod does not ship it. Either copy it into that folder too, or set "DLL folder" in the config screen to the
-   folder that holds it (for example the SDK's `lib\Windows_x86_64\dev`), so nothing needs copying.
-   For frame generation, `nvngx_dlssg.dll` goes into the same folder.
+1. Put the PhaseRR jar in the instance's `mods` folder (remove any older PhaseRR jar).
+2. Start the game.
+3. On the first start PhaseRR shows a screen offering NVIDIA's DLSS file. Click **Download from NVIDIA**.
+   That's it: load a world with Phase Shaders and Ray Reconstruction runs, no restart needed.
 
-On Linux the steps are the same with `librr_shim.so` (from `native/build-linux/Release/`) in place of
-`rr_shim.dll`, and `libnvidia-ngx-dlssd.so.<version>` (and `libnvidia-ngx-dlssg.so.<version>` for frame
-generation) from the SDK's `lib/Linux_x86_64/rel` (or `dev`) folder in place of the DLLs; keep their
-versioned file names. A "DLL folder" setting that holds a
+What happens behind the scenes:
+
+- The jar carries the shim for Windows and Linux (`rr_shim.dll`, `librr_shim.so`) and its binary terms. On
+  every start PhaseRR copies the one for your system into `<instance>/config/phaserr/` when it is missing
+  there or differs from the one in the jar, and logs what it did. If your "DLL folder" setting points at a
+  folder that holds your own shim, that one is used and nothing is copied. To keep your own shim in
+  `config/phaserr/`, set `"useBundledShim": false` in `config/phaserr.json`.
+- The jar also carries the Iris GPU Profiler (used for bug reports) as a nested mod. If you installed the
+  profiler yourself, Fabric loads whichever copy is newer, so keep or remove yours as you like.
+- NVIDIA's DLSS files are never in the jar, the repository or a release. The download screen fetches them
+  from NVIDIA's official GitHub (https://github.com/NVIDIA/DLSS, DLSS 310.9.16, pinned to commit
+  `9981c635`), only after you click Download. Each file's size and SHA-256 are checked before it is saved
+  in `config/phaserr/` (or your "DLL folder"). By downloading you accept NVIDIA's DLSS licence, which the
+  screen links. The frame generation file (`nvngx_dlssg.dll`, `libnvidia-ngx-dlssg.so.310.9.16`) is a
+  checkbox on the same screen.
+- "Not now" leaves the game as it is: Ray Reconstruction stays off, and a chat line says so once per
+  session. Mod Menu -> PhaseRR opens the download screen again while the file is missing (without Mod
+  Menu the screen comes back on every start).
+
+| | Windows | Linux |
+|---|---|---|
+| RR file | `nvngx_dlssd.dll`, 48,343,664 bytes, SHA-256 `b49435ae...6cee` | `libnvidia-ngx-dlssd.so.310.9.16`, 48,238,232 bytes, `a5d59de1...fb96` |
+| Frame generation file | `nvngx_dlssg.dll`, 7,506,544 bytes, `8d59d49b...50c7` | `libnvidia-ngx-dlssg.so.310.9.16`, 7,391,232 bytes, `574839ca...e6f7` |
+
+The full hashes and URLs are in `src/main/java/dev/kim2091/photondlssrr/install/DlssFiles.java`.
+
+### By hand
+
+If the download does not work for you (no internet in the game, a firewall), the screen's "Show me how to
+do it by hand" button says the same as this:
+
+1. Download `nvngx_dlssd.dll` from NVIDIA's DLSS GitHub, folder `lib/Windows_x86_64/rel` of
+   https://github.com/NVIDIA/DLSS (Linux: `libnvidia-ngx-dlssd.so.<version>` from `lib/Linux_x86_64/rel`).
+   For frame generation also take `nvngx_dlssg.dll` (`libnvidia-ngx-dlssg.so.<version>`).
+2. Put the files in `<instance>/config/phaserr/`, keeping their names, or set "DLL folder" in the config
+   screen to the folder that holds them (for example the SDK's `lib/Windows_x86_64/dev`).
+3. Start the game (or load a world if it is already running).
+
+On Linux keep the versioned file names. A "DLL folder" setting that holds a
 Windows path (a config copied from a Windows install) is ignored on Linux, and the default folder is used.
+On Windows, change "DLL folder" only with the game closed (see the known issue in `docs/CHANGELOG.md`).
 
 Without the shim or the DLL the mod logs why and stays off; the game is unaffected.
 
@@ -112,8 +154,12 @@ one when every file was copied. Each copy runs only while its new file or folder
   components, no bypassing NVIDIA's limitations, NVIDIA keeps all rights.
 - The Linux `librr_shim.so` likewise contains NVIDIA object code, from the SDK's `libnvsdk_ngx.a`, and is
   distributed only under the same `licenses/rr_shim-binary-terms.txt`.
-- The mod jar contains no NVIDIA material. `nvngx_dlssd.dll`, `nvngx_dlssg.dll` and the Linux
-  `libnvidia-ngx-*.so` libraries are never shipped; users get them from NVIDIA.
+- Since 0.10.0 the mod jar carries both shims as separate files in `phaserr/natives/`, next to
+  `rr_shim-binary-terms.txt`; they stay under those terms, not Apache-2.0, and are installed into
+  `config/phaserr/` unmodified. The jar also nests the Iris GPU Profiler (Kim2091's own mod) unmodified.
+- `nvngx_dlssd.dll`, `nvngx_dlssg.dll` and the Linux `libnvidia-ngx-*.so` libraries are never shipped, in
+  the jar, the repository or any release. The mod's download screen fetches them from NVIDIA's own GitHub
+  repository after the player clicks Download; the player accepts NVIDIA's licence for them.
 - DLSS and Ray Reconstruction by NVIDIA. Uses the NVIDIA DLSS / NGX SDK. NVIDIA, NVIDIA RTX, GeForce RTX
   and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other
   countries. This mod is not sponsored or endorsed by NVIDIA.
@@ -128,7 +174,7 @@ About shows the version, the NVIDIA attribution and the licence lines.
 Mod Menu -> PhaseRR:
 
 - General: Enabled, RR mode (Auto follows the pack's DLSS-RR Mode), RR preset (see below), Bypass RR
-  (A/B against the pack's fallback), Entity motion vectors, Changed-surface mask, Full-window depth, Voxel upload, Voxel upload budget, Skip map work
+  (A/B against the pack's fallback), Entity motion vectors, Changed-surface mask, Full-window depth, Faster shadow pass, Skip map work
   in shadows (item frames skip their map's state, texture upload and item model in Iris's shadow pass,
   where Iris never draws maps; the frames still cast shadows), Map texture budget and Map updates per
   frame (map updates that resend the same colours are skipped, and at most that many real updates run per
@@ -157,7 +203,7 @@ the feature on the next frame, as a mode change does. If NGX will not create the
 preset, the mod creates it with Default instead, logs a warning and shows the fallback in the "RR preset"
 and "RR feature" status lines; it stays on Default until the setting changes.
 
-While Enabled, Entity motion vectors, Full-window depth or Voxel upload is on, its button reads "On" and
+While Enabled, Entity motion vectors, Full-window depth or Faster shadow pass is on, its button reads "On" and
 the feature's live status, for example "On - running" or "On - off: the pack has no RR guides (...)", so a
 setting that is on but not running shows it in game; the tooltip has the whole line.
 
@@ -195,8 +241,7 @@ without Reflex). With the driver's `VK_NV_low_latency2` the mod adds it and `VK_
 Minecraft's device for NVIDIA Reflex (see "Low latency" under "Frame generation"). See "Vulkan backend"
 in `docs/FRAME-GENERATION.md`.
 
-Not ported to the Vulkan backend yet, each off with a Status line and a log line: voxel upload (SSBO 0 is
-not written, so Phase Shaders' Voxel Source Auto keeps its own voxels), full-window depth, and
+Not ported to the Vulkan backend yet, each off with a Status line and a log line: full-window depth, and
 the Debug tests that check the OpenGL interop. Entity motion vectors work on both backends (see "The vertex
 attribute the mod adds").
 
@@ -208,7 +253,7 @@ uses: RR at the start of the hook pass (default `composite4`), with colortex0's 
 (`GlTexture.glId()` of the render target side the hooked pass reads) and the GL buffers of SSBOs 2, 3, 9
 and 10 (`GlBuffer.handle()` of `IrisRenderingPipeline.getStorageBuffers().getBuffer(i)`), the same buffer
 contract and the same handshake. Full-window depth resamples Minecraft's main depth texture after Iris
-1.12's final pass, as with 1.11.7. Voxel upload is not ported to Iris 1.12 (Status "Voxels" says so).
+1.12's final pass, as with 1.11.7. The faster shadow pass runs on both backends.
 Status "Backend" says which path runs.
 
 `.\gradlew runVulkanHarness` runs the Vulkan path outside the game: a device made with Minecraft 26.3's
@@ -331,16 +376,34 @@ The Status line "Jitter" shows the sequence in use. `gradlew checkJitter` (part 
 runs it) proves the table exact and compares SHA-256 digests over counters 0 to 720720 with the pack's
 `tools/jitter_table.py --check`.
 
-## Voxel upload
+## Faster shadow pass (voxels kept between frames)
 
-For a pack that asks for it (Phase Shaders with Ray Tracing > Voxel Source: Mod (Auto)) the mod keeps the voxel
-volume's static terrain cells up to date in the pack's Iris custom image `modVoxelImg`, so the pack no
-longer needs the shadow pass to redraw the terrain every frame. The contract (image, the interop words in
-`bufferObject.0`, the cell encoding, the handshake) is Phase Shaders' `docs/design/MOD-VOXELS.md`. The mod
-reads blocks from the client level, encodes sections on the CPU within "Voxel upload budget (ms)" per
-frame, and decodes them into the image with one compute dispatch at the start of Iris's shadow pass.
-Only sections that load, unload, change or enter the volume as the camera moves are uploaded. Without
-the image the feature stays off and says why in Status.
+Iris 1.12, OpenGL and Vulkan. A pack that traces a voxel volume built in Iris's shadow pass (Phase Shaders
+with Ray Tracing > Voxel Source: Mod (Auto), its default) normally redraws every terrain section the shadow
+camera sees, every frame. With this setting on, the pack keeps the volume between frames and Iris's shadow
+pass draws only the chunk sections whose voxels must be written again: sections that were rebuilt
+(a block changed, a chunk loaded or unloaded), sections the camera's move brought into the volume, sections
+with block entities that write voxels (chests, banners), and a slow refresh of every kept section (every
+4 s, for weather and season colours). Block entities and entities still draw. The contract (the interop
+words in `bufferObject.0`, the handshake, the modes) is Phase Shaders' `docs/design/MOD-VOXELS.md`:
+
+- At the start of each frame (`IrisRenderingPipeline.beginLevelRendering`, before the pack's shadow
+  computes) the mod writes the handshake (frame counter, camera block, mode) and the list of sections the
+  pack empties: `vkCmdUpdateBuffer` on Minecraft's command buffer on Vulkan, `glNamedBufferSubData` on
+  OpenGL.
+- Sodium's `RenderSectionManager.updateSectionInfo` tells it which sections changed; during Iris's shadow
+  pass it clears the geometry flag of the other sections in Sodium's render lists, so their terrain is
+  not drawn.
+- Whenever it is unsure (first frame, new shader pipeline, new world, a teleport, a frame without a
+  handshake, more than 8192 changed sections) it asks for a full rebuild, which draws everything as
+  without the mod. The pack checks the handshake every frame and falls back by itself when it is
+  missing or stale.
+
+It acts only on a pack whose `bufferObject.0` has at least 65664 bytes and an Iris custom image
+`voxelImg`; anything else leaves the shadow pass untouched. Status "Voxels" says whether it runs, and
+"Voxel stats" (also logged every 10 s) counts kept and full frames, sections emptied, drawn and skipped
+per frame, and the handshake's CPU time. Iris 1.11.7 is not supported (the pack builds its volume in the
+shadow pass there).
 
 ## Full-window depth
 

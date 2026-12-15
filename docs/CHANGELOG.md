@@ -2,8 +2,39 @@
 
 ## 0.10.0
 
-**Install the jar and the shim (`librr_shim.so` / `rr_shim.dll`) from this release together.**
+**One-step install: put the jar in `mods`, start the game, click "Download from NVIDIA".**
 
+- The jar carries the shim for Windows and Linux (`rr_shim.dll`, `librr_shim.so`) with its binary terms and
+  copies the one for your system into `config/phaserr/` on start when it is missing or differs. A shim in
+  your own "DLL folder" is used as it is; `"useBundledShim": false` in `config/phaserr.json` keeps your own
+  shim in `config/phaserr/`.
+- The Iris GPU Profiler (for bug reports) is nested in the jar. A separately installed copy still works;
+  Fabric loads the newer one.
+- When NVIDIA's DLSS file is missing, the first start shows a screen that offers to download it, and the
+  frame generation file, straight from NVIDIA's GitHub (DLSS 310.9.16, pinned commit, size and SHA-256
+  checked before saving). Nothing is downloaded without the click, and NVIDIA's files are still never
+  shipped by PhaseRR. "Not now" keeps the game running with Ray Reconstruction off and one chat line per
+  session; Mod Menu -> PhaseRR offers the download again. Ray Reconstruction starts on the next world
+  load after the download, without a restart: NGX was never started without the file, so nothing has to be
+  shut down (the Windows hang below is not touched).
+- `gradlew check` runs `checkInstall`, an offline test of the shim copy and the download.
+- Built against the public Iris 1.12.3 (with Sodium 0.9.4), the versions players get from Modrinth; the
+  start-up warning "built for 1.12.0" is gone there. Every Iris and Sodium class, field and injection
+  point the mod uses is the same in 1.12.3 as in the 1.12.0 snapshot (checked with `javap`; 1.12.3 only
+  adds `Iris.saveShaderPackConfig`). On the 1.12.0 snapshot the log now says "built for 1.12.3"; RR still
+  runs there.
+
+- **Faster shadow pass** (setting "Faster shadow pass", on by default) with shader packs that ask for it,
+  such as Phase Shaders 0.3.0: the pack keeps its voxel volume from frame to frame, and the shadow pass
+  redraws only the chunk sections that changed (blocks placed or broken, chunks loaded, sections the
+  camera's move brings into the volume, sections with chests and other block entities, and every section
+  once every 4 seconds). At the start of each frame the mod tells the pack which sections to empty; with
+  any other pack, or when the mod cannot write that list, the pack builds its volume as before in the same
+  frame. For Iris 1.12 with Sodium 0.9, Vulkan and OpenGL backends (tested in game on Vulkan only). On the
+  bench laptop (RTX 5080 Laptop GPU, Vulkan, Ray Reconstruction on) the frame went from 22.0 to 18.1 ms on
+  a hill and from 24.4 to 20.2 ms in a village (45 -> 55 and 41 -> 50 FPS); the picture matches at 1:1.
+- Removed: the old voxel encoder for Iris 1.11 (full cubes written on the CPU) and its "Voxel budget"
+  setting.
 - Steadier Ray Reconstruction: the camera jitter now follows the pattern DLSS is trained on, with packs that
   support it. Phase Shaders from 2026-12-10 needs this version.
 - Frame generation on Minecraft's Vulkan backend, clearer generated frames, and a low latency option.
