@@ -15,11 +15,13 @@ import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.irisvk.mixin.IrisRenderingPipelineImagesAccessor;
 import dev.kim2091.photondlssrr.irisvk.mixin.VulkanCommandEncoderVkAccessor;
 
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -116,11 +118,17 @@ public final class ModVoxels {
     private final int[] slabs = new int[6 * 48];
     private int slabCount;
 
-    // Sections (SectionPos longs): in the volume (G), seen by the last and this frame's shadow pass,
-    // changed since the last frame, emptied this frame, holding block entities that write voxels.
-    private final LongOpenHashSet grid = new LongOpenHashSet();
-    private LongOpenHashSet seenLast = new LongOpenHashSet();
-    private LongOpenHashSet seenNow = new LongOpenHashSet();
+    // Sections (SectionPos longs): in the volume (G, each with the number of the last shadow pass that
+    // listed it), changed since the last frame, emptied this frame, holding block entities that write
+    // voxels.
+    private final Long2IntOpenHashMap grid = new Long2IntOpenHashMap();
+    {
+        grid.defaultReturnValue(-1);
+    }
+    /** Number of this frame's shadow pass, and the sections of G it has listed. */
+    private int pass;
+    private int seenNow;
+    private boolean movedLast = true;
     private final LongOpenHashSet dirty = new LongOpenHashSet();
     private final LongOpenHashSet cleared = new LongOpenHashSet();
     private final Long2IntOpenHashMap voxelEntities = new Long2IntOpenHashMap();
@@ -140,6 +148,13 @@ public final class ModVoxels {
     private long statsCleared;
     private long statsDrawn;
     private long statsStripped;
+    // Sections listed per reason (a section listed for two reasons counts once, for the first).
+    private long statsOutOfView;
+    private long statsChanged;
+    private long statsEntities;
+    private long statsRefresh;
+    private long statsSlabDrawn;
+    private long statsLeaving;
     private long statsHookNanos;
     private long statsHookMax;
     private final String[] lastReason = {""};
@@ -179,6 +194,7 @@ public final class ModVoxels {
         mode = MODE_NONE;
         wroteLast = false;
         grid.clear();
+        dirty.clear();
         RrStatus.setIfChanged("Voxels", why);
     }
 
@@ -237,17 +253,21 @@ public final class ModVoxels {
         compare = reference;
         camera.set(cam);
 
-        LongOpenHashSet swap = seenLast;
-        seenLast = seenNow;
-        seenNow = swap;
-        seenNow.clear();
+        // The sections of G the last shadow pass listed carry its number; G as it stood after that pass
+        // is all of them unless the pass missed some, or the boxes moved.
+        boolean moved = !cam.equals(lastCamera);
+        boolean allSeen = seenNow == grid.size() && !movedLast && !moved;
+        seenNow = 0;
+        int lastPass = pass;
+        pass++;
+        movedLast = moved;
         traversed = false;
 
         computeBoxes(cam);
         cleared.clear();
         slabCount = 0;
         if (full == null) {
-            full = planKept();
+            full = planKept(lastPass, allSeen);
         }
         if (full != null) {
             mode = MODE_FULL;
@@ -283,24 +303,29 @@ public final class ModVoxels {
     }
 
     /** Fills {@link #cleared} for a kept frame; returns why the frame must be a full rebuild instead, or null. */
-    private String planKept() {
-        // Sections the last shadow pass did not see, or that left every box: out of the volume.
-        LongIterator it = grid.iterator();
-        while (it.hasNext()) {
-            long key = it.nextLong();
-            if (!relevant(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key))) {
-                // No cell of it is stored any more (the boxes are stored toroidally and the cells that
-                // replace it are emptied when they enter).
-                it.remove();
-            } else if (!seenLast.contains(key)) {
-                cleared.add(key);
+    private String planKept(int lastPass, boolean allSeen) {
+        // Sections the last shadow pass did not see, or that left every box: out of the volume. With
+        // the camera still and every section seen there is nothing to find, and the scan is skipped.
+        if (!allSeen) {
+            ObjectIterator<Long2IntMap.Entry> it = grid.long2IntEntrySet().fastIterator();
+            while (it.hasNext()) {
+                Long2IntMap.Entry e = it.next();
+                long key = e.getLongKey();
+                if (!relevant(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key))) {
+                    // No cell of it is stored any more (the boxes are stored toroidally and the cells that
+                    // replace it are emptied when they enter).
+                    it.remove();
+                } else if (e.getIntValue() != lastPass) {
+                    cleared.add(key);
+                    statsOutOfView++;
+                }
             }
         }
         LongIterator d = dirty.iterator();
         while (d.hasNext()) {
             long key = d.nextLong();
-            if (grid.contains(key)) {
-                cleared.add(key);
+            if (grid.containsKey(key) && cleared.add(key)) {
+                statsChanged++;
             }
         }
         dirty.clear();
@@ -316,13 +341,14 @@ public final class ModVoxels {
             for (int dx = (border & 1) != 0 ? -1 : 0; dx <= ((border & 2) != 0 ? 1 : 0); dx++) {
                 for (int dy = (border & 4) != 0 ? -1 : 0; dy <= ((border & 8) != 0 ? 1 : 0); dy++) {
                     for (int dz = (border & 16) != 0 ? -1 : 0; dz <= ((border & 32) != 0 ? 1 : 0); dz++) {
-                        if (relevant(x + dx, y + dy, z + dz)) {
-                            cleared.add(SectionPos.asLong(x + dx, y + dy, z + dz));
+                        if (relevant(x + dx, y + dy, z + dz) && cleared.add(SectionPos.asLong(x + dx, y + dy, z + dz))) {
+                            statsEntities++;
                         }
                     }
                 }
             }
         }
+        leavingFineBox(lastCamera);
         if (cleared.size() > LIST_CAPACITY) {
             return "too many changed sections (" + cleared.size() + ")";
         }
@@ -336,15 +362,15 @@ public final class ModVoxels {
         for (int i = 0; i < n; i++) {
             if (refreshAt >= refreshQueue.size()) {
                 refreshQueue.clear();
-                refreshQueue.addAll(grid);
+                refreshQueue.addAll(grid.keySet());
                 refreshAt = 0;
                 if (refreshQueue.isEmpty()) {
                     break;
                 }
             }
             long key = refreshQueue.getLong(refreshAt++);
-            if (grid.contains(key)) {
-                cleared.add(key);
+            if (grid.containsKey(key) && cleared.add(key)) {
+                statsRefresh++;
             }
         }
         // The emptied sections are out of the volume until the shadow pass draws them again.
@@ -393,12 +419,57 @@ public final class ModVoxels {
         out[o + 5] = out[o + 2] + (size << c);
     }
 
+    /**
+     * Lists the kept sections that reach into the cells that left the fine volume's box since the last
+     * frame's camera. The shadow pass writes a block into the far-field levels by a rule that depends on
+     * whether the block lies in the fine volume (outside it, a face without sky light stays out of the
+     * levels, Skip Hidden Far Terrain), so a block that leaves the volume changes its level cells
+     * without any rebuild; its section is emptied and drawn again.
+     */
+    private void leavingFineBox(Vector3i from) {
+        int[] old = new int[6];
+        box(from, 0, old, 0);
+        for (int axis = 0; axis < 3; axis++) {
+            int oldLo = old[axis];
+            int oldHi = old[3 + axis];
+            int newLo = boxes[axis];
+            int newHi = boxes[3 + axis];
+            if (newLo > oldLo) {
+                listSlab(old, axis, oldLo, Math.min(newLo, oldHi));
+            }
+            if (newHi < oldHi) {
+                listSlab(old, axis, Math.max(newHi, oldLo), oldHi);
+            }
+        }
+    }
+
+    /** Lists the kept sections that overlap the block range lo..hi along axis, across box b in the other axes. */
+    private void listSlab(int[] b, int axis, int lo, int hi) {
+        int[] l = new int[3];
+        int[] h = new int[3];
+        for (int a = 0; a < 3; a++) {
+            l[a] = Math.floorDiv((a == axis ? lo : b[a]) - 1, 16);
+            h[a] = Math.floorDiv((a == axis ? hi : b[3 + a]) + 1 - 1, 16);
+        }
+        for (int x = l[0]; x <= h[0]; x++) {
+            for (int y = l[1]; y <= h[1]; y++) {
+                for (int z = l[2]; z <= h[2]; z++) {
+                    long key = SectionPos.asLong(x, y, z);
+                    if (grid.containsKey(key) && cleared.add(key)) {
+                        statsLeaving++;
+                    }
+                }
+            }
+        }
+    }
+
     /** Whether section (x, y, z) overlaps any of this frame's boxes. */
     private boolean relevant(int x, int y, int z) {
         int bx = x << 4;
         int by = y << 4;
         int bz = z << 4;
-        for (int i = 0; i < boxCount; i++) {
+        // The largest box first: it holds most sections.
+        for (int i = boxCount - 1; i >= 0; i--) {
             int o = 6 * i;
             if (bx + 16 > boxes[o] && bx < boxes[o + 3] && by + 16 > boxes[o + 1] && by < boxes[o + 4]
                 && bz + 16 > boxes[o + 2] && bz < boxes[o + 5]) {
@@ -504,7 +575,7 @@ public final class ModVoxels {
                 ints.put(i, -1);
             }
             if (mode == MODE_KEPT) {
-                LongIterator it = grid.iterator();
+                LongIterator it = grid.keySet().iterator();
                 while (it.hasNext()) {
                     long key = it.nextLong();
                     int x = SectionPos.x(key);
@@ -613,21 +684,23 @@ public final class ModVoxels {
             return flags;
         }
         traversed = true;
-        long key = SectionPos.asLong(x, y, z);
-        seenNow.add(key);
         if ((flags & 1) == 0) {
             return flags;
         }
         boolean draw;
         if (!relevant(x, y, z)) {
             draw = false;
-        } else if (mode == MODE_FULL) {
-            grid.add(key);
-            draw = true;
         } else {
-            draw = cleared.contains(key) || !grid.contains(key) || inSlab(x, y, z);
-            if (draw) {
-                grid.add(key);
+            // The emptied sections left G in planKept, so a section not in G draws.
+            long key = SectionPos.asLong(x, y, z);
+            int old = grid.put(key, pass);
+            if (old != pass) {
+                seenNow++;
+            }
+            draw = mode == MODE_FULL || old == -1;
+            if (!draw && inSlab(x, y, z)) {
+                draw = true;
+                statsSlabDrawn++;
             }
         }
         if (draw || compare) {
@@ -651,11 +724,14 @@ public final class ModVoxels {
             return;
         }
         int frames = Math.max(1, statsFrames);
-        String line = String.format("%d frames: %d kept, %d full (last: %s); per frame %.1f sections emptied, "
-                + "%.1f drawn, %.1f skipped; handshake %.3f ms mean, %.3f ms max; %d sections kept",
+        String line = String.format("%d frames: %d kept, %d full (last: %s); per frame %.1f sections emptied "
+                + "(%.1f out of view, %.1f changed, %.1f block entities, %.1f left the fine box, %.1f refresh), %.1f drawn (%.1f for the "
+                + "camera's move), %.1f skipped; handshake %.3f ms mean, %.3f ms max; %d sections kept",
             statsFrames, statsKept, statsFull, lastReason[0], statsCleared / (double) frames,
-            statsDrawn / (double) frames, statsStripped / (double) frames, statsHookNanos / 1e6 / frames,
-            statsHookMax / 1e6, grid.size());
+            statsOutOfView / (double) frames, statsChanged / (double) frames, statsEntities / (double) frames,
+            statsLeaving / (double) frames,
+            statsRefresh / (double) frames, statsDrawn / (double) frames, statsSlabDrawn / (double) frames,
+            statsStripped / (double) frames, statsHookNanos / 1e6 / frames, statsHookMax / 1e6, grid.size());
         RrStatus.setQuiet("Voxel stats", line);
         if (statsKept + statsFull > 0) {
             RrLog.info("Voxels: " + line);
@@ -667,6 +743,12 @@ public final class ModVoxels {
         statsCleared = 0;
         statsDrawn = 0;
         statsStripped = 0;
+        statsOutOfView = 0;
+        statsChanged = 0;
+        statsEntities = 0;
+        statsRefresh = 0;
+        statsSlabDrawn = 0;
+        statsLeaving = 0;
         statsHookNanos = 0;
         statsHookMax = 0;
     }
