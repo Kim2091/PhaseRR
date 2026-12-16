@@ -7,10 +7,15 @@
   "client": [
     "CompositeRendererVkMixin",
     "VulkanBackendNgxMixin",
+    "VulkanBackendFgQueueMixin",
     "VulkanInstanceNgxMixin",
     "VulkanCommandEncoderVkAccessor",
     "IrisRenderingPipelineGlMixin",
-    "WorldShaderTransformerMixin"
+    "WorldShaderTransformerMixin",
+    "IrisRenderingPipelineImagesAccessor",
+    "IrisRenderingPipelineVoxelMixin",
+    "RenderSectionManagerVoxelMixin",
+    "ChunkRenderListVoxelMixin"
   ],
   "injectors": {
     "defaultRequire": 0

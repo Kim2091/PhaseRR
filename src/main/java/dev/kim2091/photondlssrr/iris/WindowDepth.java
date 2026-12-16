@@ -7,6 +7,7 @@ import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.gl.DepthUpscale;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
 import java.util.Locale;
@@ -91,8 +92,8 @@ public final class WindowDepth {
             if (upscale == null) {
                 upscale = new DepthUpscale();
             }
-            float jx = 0.5f * RrRuntime.r2(RrRuntime.JITTER_A_X, frameCounter);
-            float jy = 0.5f * RrRuntime.r2(RrRuntime.JITTER_A_Y, frameCounter);
+            float jx = Jitter.current().x(frameCounter);
+            float jy = Jitter.current().y(frameCounter);
             upscale.run(new DepthUpscale.Frame(gl.glId(), renderWidth, renderHeight, jx, jy));
             report();
         } catch (Throwable t) {

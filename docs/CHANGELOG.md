@@ -1,5 +1,192 @@
 # Changelog
 
+## 0.10.0
+
+**One-step install: put the jar in `mods`, start the game, click "Download from NVIDIA".**
+
+- The jar carries the shim for Windows and Linux (`rr_shim.dll`, `librr_shim.so`) with its binary terms and
+  copies the one for your system into `config/phaserr/` on start when it is missing or differs. A shim in
+  your own "DLL folder" is used as it is; `"useBundledShim": false` in `config/phaserr.json` keeps your own
+  shim in `config/phaserr/`.
+- The Iris GPU Profiler (for bug reports) is nested in the jar. A separately installed copy still works;
+  Fabric loads the newer one.
+- When NVIDIA's DLSS file is missing, the first start shows a screen that offers to download it, and the
+  frame generation file, straight from NVIDIA's GitHub (DLSS 310.9.16, pinned commit, size and SHA-256
+  checked before saving). Nothing is downloaded without the click, and NVIDIA's files are still never
+  shipped by PhaseRR. "Not now" keeps the game running with Ray Reconstruction off and one chat line per
+  session; Mod Menu -> PhaseRR offers the download again. Ray Reconstruction starts on the next world
+  load after the download, without a restart: NGX was never started without the file, so nothing has to be
+  shut down (the Windows hang below is not touched).
+- `gradlew check` runs `checkInstall`, an offline test of the shim copy and the download.
+- Built against the public Iris 1.12.3 (with Sodium 0.9.4), the versions players get from Modrinth; the
+  start-up warning "built for 1.12.0" is gone there. Every Iris and Sodium class, field and injection
+  point the mod uses is the same in 1.12.3 as in the 1.12.0 snapshot (checked with `javap`; 1.12.3 only
+  adds `Iris.saveShaderPackConfig`). On the 1.12.0 snapshot the log now says "built for 1.12.3"; RR still
+  runs there.
+
+- **Faster shadow pass** (setting "Faster shadow pass", on by default) with shader packs that ask for it,
+  such as Phase Shaders 0.3.0: the pack keeps its voxel volume from frame to frame, and the shadow pass
+  redraws only the chunk sections that changed (blocks placed or broken, chunks loaded, sections the
+  camera's move brings into the volume, sections with chests and other block entities, and every section
+  once every 4 seconds). At the start of each frame the mod tells the pack which sections to empty; with
+  any other pack, or when the mod cannot write that list, the pack builds its volume as before in the same
+  frame. For Iris 1.12 with Sodium 0.9, Vulkan and OpenGL backends (tested in game on Vulkan only). On the
+  bench laptop (RTX 5080 Laptop GPU, Vulkan, Ray Reconstruction on) the frame went from 22.0 to 18.1 ms on
+  a hill and from 24.4 to 20.2 ms in a village (45 -> 55 and 41 -> 50 FPS); the picture matches at 1:1.
+- Removed: the old voxel encoder for Iris 1.11 (full cubes written on the CPU) and its "Voxel budget"
+  setting.
+- Steadier Ray Reconstruction: the camera jitter now follows the pattern DLSS is trained on, with packs that
+  support it. Phase Shaders from 2026-12-10 needs this version.
+- Frame generation on Minecraft's Vulkan backend, clearer generated frames, and a low latency option.
+- A choice of Ray Reconstruction preset, and motion vectors for the first-person hand, minecart blocks,
+  paintings and more.
+
+Tested: Linux in game; Windows with the offline tests on an RTX 5080 Laptop GPU (Ray Reconstruction on
+both backends, frame generation 2x, 3x and 4x on OpenGL, Vulkan validation clean).
+
+Known issue (Windows, since 0.8.0): NVIDIA's `NVSDK_NGX_VULKAN_Shutdown1` never returns on Windows. The
+mod calls it only on the OpenGL backend when DLL folder, shim folder, Vulkan validation or verbose NGX log
+is changed in game, so change those with the game closed (edit `config/phaserr.json`) and restart.
+
+### Shim interfaces
+
+- Frame generation ABI 5 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): low latency.
+  `FG_START_LOW_LATENCY` in `fg_start_info.flags`, the new functions `fg_latency_mode`,
+  `fg_latency_sleep`, `fg_latency_marker` and `fg_latency_stats`, and a 14th `fg_stats` value (hand-off
+  to the real frame's present). No struct changed. Both backends still run on an ABI 4 shim, without
+  Reflex; the OpenGL backend still runs on 0.9.0's (ABI 2).
+- Frame generation ABI 4 (`FG_SHIM_ABI_VERSION`, `FgNative.ABI_VERSION`): DLSS-G is created with the
+  size of its depth and motion (below), and `fg_start_info.reserved` became `flags`, with
+  `FG_START_NATIVE_IMAGES` for the Vulkan backend. No struct changed size (`fg_start_info` is 104 bytes,
+  `fg_frame` 528). ABI 3 was used by two unreleased test builds for one change each and is refused.
+  - OpenGL backend: runs on ABI 4, and on 0.9.0's shim (ABI 2) without the create fix; the log and the
+    "Frame generation" status line then say that DLSS-G is created without its internal size.
+  - Vulkan backend: needs ABI 4 and says so on the status line and in chat when another is installed.
+- Ray Reconstruction ABI 4 (`RR_SHIM_ABI_VERSION`, `Ngx.ABI_VERSION`): `rr_inputs` ends with the
+  bias-current-colour mask (480 bytes). The jar still loads ABI 3 shims (0.9.0's) and then leaves the mask
+  unbound; an ABI 4 shim needs this jar.
+
+### Frame generation image quality
+
+See `docs/FRAME-GENERATION.md`, "Input audit". Both backends unless noted.
+
+- DLSS-G is created with the size of its depth and motion inputs. The SDK's Vulkan helper
+  `NGX_VK_CREATE_DLSSG` does not pass `RenderWidth`/`RenderHeight` on, so the shim now sets
+  `DLSSG.InternalWidth`, `DLSSG.InternalHeight` and `DLSSG.DynamicResolution` itself. Before, DLSS-G did
+  not know its guides were smaller than the backbuffer (1720x720 for 3440x1440 at RR Performance).
+- `mvecScale` is 1: the motion image is in pixels, as the DLSS-FG guide requires. 0.9.0 sent
+  `1 / render size`, which left DLSS-G with almost no engine motion. Debug option
+  "FG motion scale 1 / size (0.9.0)" sends the old value for comparison.
+- The jitter's Y is negated for DLSS-G's upright images.
+- DLSS-G resets whenever RR's history resets (new Iris pipeline or pass list).
+- Debug options on the Frame Generation page (OpenGL backend only; on Vulkan they do nothing): "Show FG
+  input" (Motion, Depth, GUI, Without GUI) shows an input as DLSS-G gets it; "Check FG inputs" compares the
+  motion image with the camera matrices once a second. A "Frame generation inputs" status line lists what
+  DLSS-G is handed.
+- Offline harness: `FgInputCheck`, a CPU check of frame generation's motion, depth and matrix
+  conventions (also runs alone, without a GPU).
+
+### Frame generation latency
+
+See `docs/FRAME-GENERATION.md`, "Low latency". In the first in-game test (Linux, RTX 5080) it ran, but the
+driver's sleep stayed near 0 ms; how much latency it saves is not confirmed.
+
+- "Low latency (Reflex)" on the Frame Generation page: Off, On (default), On + Boost.
+- Vulkan backend: NVIDIA Reflex through `VK_NV_low_latency2`. The mod adds it and `VK_KHR_present_id` to
+  Minecraft's device when the driver has both; the shim creates its swapchain for low latency, marks its
+  present queue out of band, and runs the driver's sleep at the start of each frame, before Minecraft polls
+  input, with markers for simulation, render submit and the hand-off to the present thread.
+- With vsync on, the real frame rate is capped 1 % under refresh / (generated + 1) (81.7 fps at 2x on
+  165 Hz), so the swapchain's queue no longer fills: through Reflex's minimum interval, or a wait of the
+  mod's own on the OpenGL backend and without the extension.
+- Vulkan backend: the wait for a free image set comes before the input poll, so it no longer ages the
+  frame's input (with low latency Off too).
+- Fixed (second test build): turning frame generation off in the config screen crashed in the driver's
+  `vkQueueSubmit2` (a wait on a destroyed semaphore). Teardown now waits until Minecraft has submitted.
+- Experimental, environment only: `PHASERR_REFLEX_IDS=1` ties Minecraft's submissions and the real frame's
+  present to the Reflex frame id; `PHASERR_REFLEX_OOB=0` or `render` changes how the present queue is
+  flagged. The first test showed the Reflex sleep near 0 ms without driver timings.
+- "Frame generation latency" status line and log: input to present (input to hand-off plus hand-off to
+  the real frame's present), Reflex's sleep and the driver's report. F3 entry `phaserr:frame_generation`
+  (turn on in the debug options screen).
+
+### Frame generation on the Vulkan backend
+
+- DLSS Frame Generation (2x, and 3x and 4x multi frame generation) on Minecraft's Vulkan backend with
+  Iris 1.12. Used in game on Linux, not yet on Windows. The shim presents from an extra queue the mod adds to Minecraft's
+  graphics queue family, on a child window (X11, Windows) or subsurface (Wayland) over the game window;
+  Minecraft's own swapchain stays idle while it runs. DLSS-G's inputs are built in Minecraft's command
+  buffers on its own device, so nothing is shared between APIs. Motion scale, jitter and reset follow the
+  OpenGL path's rules above.
+- When frame generation is on but cannot run, the reason shows once in game (a toast and a chat line), not
+  only on the Mod Menu status line. A wait for the first DLSS-RR frame shows only after 15 s in a world.
+
+### Multi Frame Generation
+
+- When 3x or 4x is set on a GPU whose `MultiFrameCountMax` is lower (RTX 40-series: 2x only), the "Frame
+  generation" status line and the start log name the mode that runs, for example "X4 (runs as 2x, the
+  GPU's maximum)". Behaviour is unchanged: the mode was already capped there.
+- The README states the GPU requirements (RTX 40-series for 2x, RTX 50-series for 3x and 4x) and the
+  vsync caveat for Multi Frame Generation; the mode tooltip says the same.
+- Harness: `FrameGenTest` also runs 3x, and checks the multi-frame count query: a generating mode fails
+  when NGX reports no `MultiFrameCountMax`, or when it does not generate min(mode, maximum) frames per
+  real frame.
+
+### Ray Reconstruction
+
+- Jitter: Halton (2, 3) over 72 phases, the sequence DLSS is trained on, for packs that declare it with a
+  32-byte SSBO 10 (Phase Shaders from 2026-12-10). The offsets come from a table of float bits that the pack
+  holds too (`rr/Jitter.java`, Phase Shaders' `core/jitter.glsl`), so RR, frame generation (both backends)
+  and the full-window depth use exactly the pack's offsets for every frame counter. The older R2-like
+  sequence nearly repeated every 3 to 4 frames and lost float precision as Iris's frame counter grew. In a
+  replay of real RR frames (NGX, still night scene) the pixels whose RR output follows the jitter by more
+  than 4 levels went from 670 to 780 to between 40 and 130 (repeated runs), and above 2 levels from about
+  11 000 to about 2 000.
+- Mixed versions: a pack with a 16-byte SSBO 10 (older Phase Shaders, other packs) keeps the R2 sequence;
+  the mod logs a warning once and Status shows "Jitter: R2 (...)". Any other size turns RR off with the
+  reason in Status. A PhaseRR older than this one accepts only 16 bytes, so with the new pack it stays off
+  ("buffer 10 must be a fixed 16-byte buffer") instead of running RR on the wrong offsets. README "Jitter".
+- `gradlew checkJitter` (part of `check` and of the offline harness): the table is the nearest float to the
+  exact Halton values, and SHA-256 digests over counters 0 to 720720 match the pack's.
+
+- RR preset choice: General > RR preset (`rrPreset` in `config/phaserr.json`) picks the Ray
+  Reconstruction render preset: Default, D, E or F, the presets NGX SDK 310.9.16 lists for Ray
+  Reconstruction. Default stays the default, so existing configs keep their behaviour. Both backends pass
+  it at feature creation, and changing it re-creates the feature on the next frame. If NGX will not create
+  the feature with the chosen preset, the mod falls back to Default once and says so in the log and in
+  Status. The new "RR preset" status line, and the "RR feature" line, show the preset in use.
+- Changed-surface mask: a pack whose SSBO 9 has 16 or more bytes per pixel gives a fourth plane, a mask of
+  pixels whose surface is new this frame (Phase Shaders' Changed Surfaces: blocks placed or broken, doors,
+  trapdoors and gates switched). The mod uploads it like the hit distance and binds it as NGX's
+  `pInBiasCurrentColorMask` on Iris 1.11.7, Iris 1.12 on OpenGL and Iris 1.12 on Vulkan. A 12-byte SSBO 9
+  leaves it unbound. Config (General): "Changed-surface mask" (on). Status: "Changed-surface mask".
+  Frame generation reads only planes 0 (motion) and 1 (depth) of SSBO 9, so the extra plane does not
+  change its inputs.
+
+### Entity motion
+
+- Entity motion covers the first-person hand: the arms and held items are keyed while
+  `FirstPersonHandsAndItemsRenderer.submitHandsWithItems` runs (the game's and Iris's hand passes), and their
+  delta is taken in view space with the hand pass's model-view MV (D = MV^-1 * V_prev * V_now^-1 * MV,
+  V = MV * pose), so swings, attacks, eating and drawing a bow get motion vectors. A pack projects both
+  ends through the hand's own matrices. The view bob, which Iris puts into the hand projection, is not
+  in it. Item numbering runs on through the frame, since Iris submits the hand twice.
+- Block model submits (a minecart's block, TNT minecarts, the block an enderman holds) and custom geometry
+  submits (experience orbs, the fishing line, guardian beams, paintings) get their pose delta as their
+  group is built; custom submits carried a number before but nothing set their delta.
+- The teleport test measures how far a part's origin moved (16 blocks) instead of the delta's
+  translation, which also held the part's turn about the camera: a mob 100 blocks away turning 30 degrees
+  had a translation of about 50 blocks and lost its motion.
+- Harness: `PoseDeltaCheck` also checks a part 100 blocks away turning in place.
+- README: what entity motion tracks, the hand pass, the CPU and memory cost.
+
+### Other
+
+- Mod icon (`assets/phaserr/icon.png`, source `art/icon.svg`), named in `fabric.mod.json`.
+- README: RR runs in the Nether too; the NGX log path is written with forward slashes.
+- Harness: a real-frame run with RR preset E, and a fix for a duplicate variable in `VulkanHarness` that
+  stopped the harness source set compiling.
+
 ## 0.9.0
 
 - Linux support, for DLSS Ray Reconstruction and DLSS Frame Generation. The shim builds on Linux as

@@ -6,6 +6,8 @@ import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.rr.CameraView;
+import dev.kim2091.photondlssrr.rr.Jitter;
+import dev.kim2091.photondlssrr.rr.PresetChoice;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrMatrices;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
@@ -31,6 +33,7 @@ public final class VkRrRuntime {
     private boolean ngxReady;
     private String ngxProblem;
     private VkRrFrame frame;
+    private final PresetChoice presets = new PresetChoice();
     /** A frame that failed while recording; the command buffer still refers to it until it is submitted. */
     private VkRrFrame retired;
     private double[] anchor;
@@ -109,10 +112,11 @@ public final class VkRrRuntime {
             bypassedLastFrame = false;
             if (frame == null || frame.renderWidth != req.renderWidth() || frame.renderHeight != req.renderHeight()
                 || frame.outputWidth != req.outputWidth() || frame.outputHeight != req.outputHeight()
-                || frame.mode != mode.ngx) {
+                || frame.mode != mode.ngx || presets.changed(s.preset())) {
                 closeFrame();
                 frame = new VkRrFrame(device, ngx, req.renderWidth(), req.renderHeight(), req.outputWidth(),
-                    req.outputHeight(), mode.ngx);
+                    req.outputHeight(), mode.ngx, presets.toTry(s.preset()));
+                presets.created(s.preset(), frame.preset, frame.presetFallback);
                 reset = true;
                 describeFrame(mode);
             }
@@ -142,9 +146,18 @@ public final class VkRrRuntime {
                 : !s.specularHitDistance() ? "no (off in the config)"
                 : "no (Iris has not captured the camera matrices)");
 
-            float jx = RrRuntime.r2(RrRuntime.JITTER_A_X, req.frameCounter());
-            float jy = RrRuntime.r2(RrRuntime.JITTER_A_Y, req.frameCounter());
-            frame.record(cmd, src, new RrFrame.Params(req.frameCounter(), 0.5f * jx, 0.5f * jy, reset, frameTimeMs,
+            Jitter.Scheme jitter = Jitter.current();
+            float jx = jitter.x(req.frameCounter());
+            float jy = jitter.y(req.frameCounter());
+            boolean useChangeMask = src.hasChangeMask() && s.changeMask() && ngx.supportsChangeMask();
+            RrStatus.setIfChanged("Changed-surface mask",
+                RrRuntime.changeMaskStatus(src.hasChangeMask(), s, ngx, useChangeMask));
+            if (src.hasChangeMask() && !useChangeMask) {
+                src = new VkRrFrame.Sources(src.colorImage(), src.colorFormat(), src.colorWidth(), src.colorHeight(),
+                    src.normalBuffer(), src.albedoBuffer(), src.motionDepthBuffer(), src.handshakeBuffer(),
+                    src.hasHitDistance(), false);
+            }
+            frame.record(cmd, src, new RrFrame.Params(req.frameCounter(), jx, jy, reset, frameTimeMs,
                 worldToView, viewToClip), s.invertJitterX(), s.invertJitterY());
             ngx.drainLog();
             RrStatus.setIfChanged("RR", "running (Vulkan backend, in Minecraft's command buffer)");
@@ -273,8 +286,9 @@ public final class VkRrRuntime {
         } catch (RuntimeException ignored) {
         }
         RrStatus.set("RR feature", String.format(Locale.ROOT,
-            "%s, render %dx%d -> output %dx%d, preset Default%s; VRAM: NGX %s, RR images %.1f MB (Vulkan backend)",
-            mode, frame.renderWidth, frame.renderHeight, frame.outputWidth, frame.outputHeight, range,
+            "%s, render %dx%d -> output %dx%d, preset %s%s; VRAM: NGX %s, RR images %.1f MB (Vulkan backend)",
+            mode, frame.renderWidth, frame.renderHeight, frame.outputWidth, frame.outputHeight,
+            presets.describe(), range,
             ngxBytes > 0 ? String.format(Locale.ROOT, "%.1f MB", ngxBytes / 1048576.0) : "n/a",
             frame.imageBytes() / 1048576.0));
     }

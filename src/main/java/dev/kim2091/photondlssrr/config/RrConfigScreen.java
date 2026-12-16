@@ -2,9 +2,11 @@ package dev.kim2091.photondlssrr.config;
 
 import dev.kim2091.photondlssrr.PhaseRr;
 import dev.kim2091.photondlssrr.core.RrMode;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
 import dev.kim2091.photondlssrr.map.MapTextureBudget;
+import dev.kim2091.photondlssrr.rr.PresetChoice;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 
 import java.util.List;
@@ -49,6 +51,14 @@ public final class RrConfigScreen {
                 orNone(RrStatus.get("RR pack scale"))))
             .setSaveConsumer(v -> cfg.rrMode = v.name())
             .build());
+        general.addEntry(eb.startEnumSelector(Component.translatable("phaserr.config.rr_preset"), RrPreset.class,
+                RrPreset.parse(cfg.rrPreset))
+            .setDefaultValue(RrPreset.DEFAULT)
+            .setEnumNameProvider(e -> Component.translatable("phaserr.config.rr_preset." + e.name().toLowerCase()))
+            .setTooltip(Component.translatable("phaserr.config.rr_preset.tooltip",
+                orNone(RrStatus.get(PresetChoice.STATUS))))
+            .setSaveConsumer(v -> cfg.rrPreset = v.name())
+            .build());
         general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.bypass"), cfg.bypass)
             .setDefaultValue(false)
             .setTooltip(Component.translatable("phaserr.config.bypass.tooltip"))
@@ -60,6 +70,13 @@ public final class RrConfigScreen {
             .setYesNoTextSupplier(v -> state(v, v == cfg.entityMotion, "Entity motion"))
             .setTooltipSupplier(v -> live("phaserr.config.entity_motion.tooltip", "Entity motion"))
             .setSaveConsumer(v -> cfg.entityMotion = v)
+            .build());
+        general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.change_mask"),
+                cfg.changeMask)
+            .setDefaultValue(true)
+            .setYesNoTextSupplier(v -> state(v, v == cfg.changeMask, "Changed-surface mask"))
+            .setTooltipSupplier(v -> live("phaserr.config.change_mask.tooltip", "Changed-surface mask"))
+            .setSaveConsumer(v -> cfg.changeMask = v)
             .build());
         general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.full_window_depth"),
                 cfg.fullWindowDepth)
@@ -74,14 +91,6 @@ public final class RrConfigScreen {
             .setYesNoTextSupplier(v -> state(v, v == cfg.modVoxels, "Voxels"))
             .setTooltipSupplier(v -> live("phaserr.config.mod_voxels.tooltip", "Voxels"))
             .setSaveConsumer(v -> cfg.modVoxels = v)
-            .build());
-        general.addEntry(eb.startFloatField(Component.translatable("phaserr.config.voxel_budget"),
-                cfg.voxelBudgetMs)
-            .setDefaultValue(2.0f)
-            .setMin(0.25f)
-            .setMax(20.0f)
-            .setTooltip(Component.translatable("phaserr.config.voxel_budget.tooltip"))
-            .setSaveConsumer(v -> cfg.voxelBudgetMs = v)
             .build());
         general.addEntry(eb.startBooleanToggle(Component.translatable("phaserr.config.shadow_map_frames"),
                 cfg.shadowMapFrames)
@@ -111,7 +120,6 @@ public final class RrConfigScreen {
                 RrConfig.defaultDllDir().toString()))
             .setSaveConsumer(v -> cfg.dllDir = v)
             .build());
-        general.addEntry(eb.startTextDescription(Component.translatable("phaserr.config.preset_note")).build());
 
         FgConfigScreen.addCategory(builder, eb, cfg);
 

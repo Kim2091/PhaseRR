@@ -17,7 +17,8 @@ import org.joml.Vector3f;
  * Checks the entity motion delta on the CPU: for random part poses and camera moves, D applied to a
  * vertex's position in this frame lands on the position the same model-local point had in the previous
  * frame, shifted into this frame's camera space. A singular pose, a 20-block jump, a part first seen this
- * frame and a history from two frames ago all give no delta. Also times the per-part work of a frame
+ * frame and a history from two frames ago all give no delta; a part far from the camera turning in
+ * place keeps it. Also times the per-part work of a frame
  * with 1000 parts (the hash lookups and the delta), which is not a pass criterion.
  */
 final class PoseDeltaCheck {
@@ -73,6 +74,14 @@ final class PoseDeltaCheck {
         cameraJump.update(1, pose, 0.0f, 0.0f, 0.0f, delta, scratch);
         boolean cameraJumpOk = !cameraJump.update(2, pose, 0.0f, 0.0f, 20.0f, delta, scratch);
 
+        // A part 100 blocks from the camera turning 30 degrees about its own origin: D's translation is
+        // about 50 blocks, but the part did not move, so it keeps its delta.
+        PartHistory farTurn = new PartHistory();
+        Matrix4f far = new Matrix4f().translation(0.0f, 0.0f, -100.0f);
+        farTurn.update(1, far, 0.0f, 0.0f, 0.0f, delta, scratch);
+        boolean farTurnOk = farTurn.update(2, new Matrix4f(far).rotateY((float) Math.toRadians(30.0)), 0.0f, 0.0f,
+            0.0f, delta, scratch);
+
         PartHistory first = new PartHistory();
         boolean firstOk = !first.update(7, pose, 0.0f, 0.0f, 0.0f, delta, scratch);
 
@@ -86,12 +95,12 @@ final class PoseDeltaCheck {
             && delta.equals(new Matrix4f(), 1.0e-5f);
 
         boolean pass = maxError < TOLERANCE && invalidTrials == 0 && singularOk && jumpOk && cameraJumpOk && firstOk
-            && staleOk && stillOk;
+            && staleOk && stillOk && farTurnOk;
         String summary = String.format(Locale.ROOT,
             "%s: max error %.2e blocks over %d poses x %d points (%d without delta), singular %s, 20-block part "
-                + "jump %s, 20-block camera jump %s, first sight %s, two frames old %s, still part %s",
+                + "jump %s, 20-block camera jump %s, first sight %s, two frames old %s, still part %s, far part turning %s",
             pass ? "PASS" : "FAIL", maxError, TRIALS, POINTS, invalidTrials, ok(singularOk), ok(jumpOk),
-            ok(cameraJumpOk), ok(firstOk), ok(staleOk), ok(stillOk));
+            ok(cameraJumpOk), ok(firstOk), ok(staleOk), ok(stillOk), ok(farTurnOk));
         RrStatus.set("Pose delta check", summary);
         RrStatus.set("Pose delta timing", time(rng));
         return pass;

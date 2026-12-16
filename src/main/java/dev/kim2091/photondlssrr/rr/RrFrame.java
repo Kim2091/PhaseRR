@@ -13,6 +13,8 @@ import static org.lwjgl.opengl.GL42C.glMemoryBarrier;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
 
+import dev.kim2091.photondlssrr.core.RrLog;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.gl.GlInterop;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.vk.Barriers;
@@ -42,10 +44,16 @@ public final class RrFrame implements AutoCloseable {
 
     /**
      * GL objects of one frame. Buffers are planar, with a row length equal to the render width. With
-     * hasHitDistance the motion/depth buffer holds a third plane, the specular hit distance.
+     * hasHitDistance the motion/depth buffer holds a third plane, the specular hit distance; with
+     * hasChangeMask a fourth, the changed-surface mask RR takes as its bias-current-colour mask.
      */
     public record Sources(int colorTexture, int normalBuffer, int albedoBuffer, int motionDepthBuffer,
-                          int handshakeBuffer, int outputTexture, boolean hasHitDistance) {
+                          int handshakeBuffer, int outputTexture, boolean hasHitDistance, boolean hasChangeMask) {
+        public Sources(int colorTexture, int normalBuffer, int albedoBuffer, int motionDepthBuffer,
+                       int handshakeBuffer, int outputTexture, boolean hasHitDistance) {
+            this(colorTexture, normalBuffer, albedoBuffer, motionDepthBuffer, handshakeBuffer, outputTexture,
+                hasHitDistance, false);
+        }
     }
 
     /**
@@ -66,6 +74,11 @@ public final class RrFrame implements AutoCloseable {
     public final int outputWidth;
     public final int outputHeight;
     public final int mode;
+    /** The preset asked for, and the one the feature was created with: Default after a fallback. */
+    public final RrPreset requestedPreset;
+    public final RrPreset preset;
+    /** Why the requested preset was dropped for Default, or null. */
+    public final String presetFallback;
 
     private final List<SharedImage> images = new ArrayList<>();
     private final SharedImage color;
@@ -75,6 +88,7 @@ public final class RrFrame implements AutoCloseable {
     private final SharedImage motion;
     private final SharedImage depth;
     private final SharedImage hitDistance;
+    private final SharedImage changeMask;
     private final SharedImage output;
     private final SharedImage[] inputs;
     private final int[] glTextures;
@@ -92,7 +106,7 @@ public final class RrFrame implements AutoCloseable {
     private final RrTiming timing = new RrTiming(240);
 
     public RrFrame(VkContext vk, Ngx ngx, SharedSemaphore glDone, SharedSemaphore vkDone, int renderWidth,
-                   int renderHeight, int outputWidth, int outputHeight, int mode) {
+                   int renderHeight, int outputWidth, int outputHeight, int mode, RrPreset requestedPreset) {
         this.vk = vk;
         this.ngx = ngx;
         this.glDone = glDone;
@@ -102,6 +116,7 @@ public final class RrFrame implements AutoCloseable {
         this.outputWidth = outputWidth;
         this.outputHeight = outputHeight;
         this.mode = mode;
+        this.requestedPreset = requestedPreset;
         int fboA = 0;
         int fboB = 0;
         int staging = 0;
@@ -113,8 +128,9 @@ public final class RrFrame implements AutoCloseable {
             motion = add(new SharedImage(vk, "rr-motion", SharedImage.Format.RG16F, renderWidth, renderHeight));
             depth = add(new SharedImage(vk, "rr-depth", SharedImage.Format.R32F, renderWidth, renderHeight));
             hitDistance = add(new SharedImage(vk, "rr-hitdist", SharedImage.Format.R32F, renderWidth, renderHeight));
+            changeMask = add(new SharedImage(vk, "rr-changemask", SharedImage.Format.R32F, renderWidth, renderHeight));
             output = add(new SharedImage(vk, "rr-output", SharedImage.Format.RGBA16F, outputWidth, outputHeight));
-            inputs = new SharedImage[] {color, normals, diffuse, specular, motion, depth, hitDistance};
+            inputs = new SharedImage[] {color, normals, diffuse, specular, motion, depth, hitDistance, changeMask};
 
             glTextures = new int[inputs.length + 1];
             signalLayouts = new int[inputs.length + 1];
@@ -166,8 +182,26 @@ public final class RrFrame implements AutoCloseable {
             vk.submitAndWait(VK_NULL_HANDLE, VK_NULL_HANDLE);
 
             cmd = vk.begin();
-            ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode, Ngx.PRESET_DEFAULT,
-                true, false);
+            RrPreset used = requestedPreset;
+            String fallback = null;
+            try {
+                ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode,
+                    requestedPreset.ngx, true, false);
+            } catch (RuntimeException e) {
+                if (requestedPreset == RrPreset.DEFAULT) {
+                    throw e;
+                }
+                fallback = e.getMessage();
+                RrLog.warn("NGX did not create DLSS-RR with preset " + requestedPreset.label + " (" + fallback
+                    + "); creating it with preset Default instead");
+                ngx.drainLog();
+                used = RrPreset.DEFAULT;
+                cmd = vk.begin();
+                ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode, used.ngx, true,
+                    false);
+            }
+            preset = used;
+            presetFallback = fallback;
             featureCreated = true;
             vk.submitAndWait(VK_NULL_HANDLE, VK_NULL_HANDLE);
         } catch (RuntimeException e) {
@@ -206,6 +240,7 @@ public final class RrFrame implements AutoCloseable {
     /** Runs RR on this frame and overwrites the destination texture with its output. */
     public void run(Sources src, Params p, boolean invertJitterX, boolean invertJitterY) {
         boolean bindHitDistance = src.hasHitDistance() && p.worldToView() != null && p.viewToClip() != null;
+        boolean bindChangeMask = src.hasChangeMask() && ngx.supportsChangeMask();
         // GL: inputs into the shared images, then hand them to Vulkan.
         try (GlInterop.SavedState saved = new GlInterop.SavedState()) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, srcFbo);
@@ -229,6 +264,9 @@ public final class RrFrame implements AutoCloseable {
             upload(depth, src.motionDepthBuffer(), plane, GL_RED, GL_FLOAT);
             if (bindHitDistance) {
                 upload(hitDistance, src.motionDepthBuffer(), 2 * plane, GL_RED, GL_FLOAT);
+            }
+            if (bindChangeMask) {
+                upload(changeMask, src.motionDepthBuffer(), 3 * plane, GL_RED, GL_FLOAT);
             }
 
             glSignalSemaphoreEXT(glDone.gl, new int[0], glTextures, signalLayouts);
@@ -274,6 +312,9 @@ public final class RrFrame implements AutoCloseable {
             in.specularHitDistance = hitDistance;
             in.worldToView = p.worldToView();
             in.viewToClip = p.viewToClip();
+        }
+        if (bindChangeMask) {
+            in.biasCurrentColorMask = changeMask;
         }
         if (queryPool != VK_NULL_HANDLE) {
             vkCmdResetQueryPool(cmd, queryPool, 0, 2);

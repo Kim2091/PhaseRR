@@ -146,20 +146,20 @@ public final class VulkanHarness {
                 }
                 family = f;
 
-                Set<String> available = deviceExtensionNames(pd);
+                Set<String> deviceAvailable = deviceExtensionNames(pd);
                 Set<String> enable = new LinkedHashSet<>();
                 for (String ext : MINECRAFT_REQUIRED) {
-                    if (!available.contains(ext)) {
+                    if (!deviceAvailable.contains(ext)) {
                         throw new IllegalStateException("Minecraft needs " + ext);
                     }
                     enable.add(ext);
                 }
                 for (String ext : MINECRAFT_OPTIONAL) {
-                    if (available.contains(ext)) {
+                    if (deviceAvailable.contains(ext)) {
                         enable.add(ext);
                     }
                 }
-                List<String> ngx = VkNgxBoot.deviceExtensions(vk.instance().address(), pd.address(), available);
+                List<String> ngx = VkNgxBoot.deviceExtensions(vk.instance().address(), pd.address(), deviceAvailable);
                 enable.addAll(ngx);
                 System.out.println("Device extensions (Minecraft + NGX): " + String.join(", ", enable));
 

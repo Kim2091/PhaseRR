@@ -6,11 +6,15 @@ import com.google.gson.GsonBuilder;
 import dev.kim2091.photondlssrr.core.Platform;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrMode;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
+import dev.kim2091.photondlssrr.fg.FgDebug;
+import dev.kim2091.photondlssrr.fg.FgLowLatency;
 import dev.kim2091.photondlssrr.fg.FgMode;
 import dev.kim2091.photondlssrr.fg.FgRuntime;
 import dev.kim2091.photondlssrr.fg.FgSettings;
+import dev.kim2091.photondlssrr.install.BundledShim;
 import dev.kim2091.photondlssrr.iris.ShadowMapFrames;
 import dev.kim2091.photondlssrr.iris.WindowDepth;
 import dev.kim2091.photondlssrr.map.MapTextureBudget;
@@ -40,6 +44,13 @@ public final class RrConfig {
      * ignored on Linux.
      */
     public String dllDir = "";
+    /**
+     * On: the shim bundled in the jar is copied into config/phaserr when it is missing there or differs. Off:
+     * a shim already in config/phaserr is kept as it is (for your own builds).
+     */
+    public boolean useBundledShim = true;
+    /** Whether the NVIDIA download screen was shown once at start; Mod Menu still offers it. */
+    public boolean dlssDownloadOffered = false;
     public boolean vulkanValidation = false;
     public boolean ngxVerboseLog = false;
     public int overlaySeconds = 20;
@@ -47,6 +58,8 @@ public final class RrConfig {
     public boolean bypass = false;
     /** RrMode name; AUTO follows the pack's DLSS_RR_MODE. */
     public String rrMode = RrMode.AUTO.name();
+    /** RrPreset name; DEFAULT lets NGX pick. An unknown name reads as DEFAULT. */
+    public String rrPreset = RrPreset.DEFAULT.name();
     public String hookPass = RrSettings.DEFAULT_HOOK_PASS;
     public String guidePass = RrSettings.DEFAULT_GUIDE_PASS;
     public boolean invertJitterX = false;
@@ -57,10 +70,13 @@ public final class RrConfig {
     public boolean entityMotion = true;
     /** Resamples the pack's render-rectangle depth over the window after Iris's final pass. */
     public boolean fullWindowDepth = true;
-    /** Keeps the static terrain cells of a pack that asks for them in its mod voxel image (ptpack MOD-VOXELS.md). */
+    /** Hands the pack's changed-surface mask to RR, which drops its history where a surface is new. */
+    public boolean changeMask = true;
+    /**
+     * Iris 1.12: lets a pack that asks for it keep its voxel volume between frames, so the shadow pass
+     * redraws only the chunk sections that changed (the pack's shaders/voxel/mod_interop.glsl).
+     */
     public boolean modVoxels = true;
-    /** CPU time per frame, in milliseconds, the voxel upload may spend encoding sections. */
-    public float voxelBudgetMs = 2.0f;
     /** Skips the map work of item frames in Iris's shadow pass, where maps are never drawn. */
     public boolean shadowMapFrames = true;
     /** Limits and cheapens map texture updates per frame. */
@@ -83,6 +99,14 @@ public final class RrConfig {
         public boolean invertMotionY = false;
         public boolean flipClipY = false;
         public boolean sendJitter = true;
+        /** Debug: mvecScale = 1 / motion size, as 0.9.0 sent it, instead of 1. */
+        public boolean normalizedMotionScale = false;
+        /** Debug: FgDebug.View name, the input shown in place of the frame. */
+        public String debugView = FgDebug.View.OFF.name();
+        /** Debug: compare the motion image with the camera matrices once a second. */
+        public boolean checkInputs = false;
+        /** FgLowLatency name: Reflex (Vulkan backend) and the vsync frame cap. */
+        public String lowLatency = FgLowLatency.ON.name();
     }
 
     public static RrConfig get() {
@@ -144,8 +168,17 @@ public final class RrConfig {
         } catch (IOException e) {
             RrLog.warn("Could not create " + defaultDllDir() + ": " + e);
         }
+        installBundledShim();
         save();
         apply();
+    }
+
+    /** Copies the shim of this jar into config/phaserr, unless the player keeps their own (BundledShim). */
+    private static void installBundledShim() {
+        Path own = current.resolvedDllDir();
+        BundledShim.ensure(BundledShim.jar(), Ngx.SHIM_NAME, defaultDllDir(),
+            own.toAbsolutePath().normalize().equals(defaultDllDir().toAbsolutePath().normalize()) ? null : own,
+            current.useBundledShim);
     }
 
     public static void save() {
@@ -168,12 +201,14 @@ public final class RrConfig {
         MapTextureBudget.configure(c.mapTextureBudget, c.mapUpdatesPerFrame);
         RrStatus.setIfChanged("Map texture budget", MapTextureBudget.describe());
         RrRuntime.get().configure(new RrSettings(c.enabled, dir, shimDir, defaultDllDir().resolve("ngx-logs"),
-            c.vulkanValidation, c.ngxVerboseLog, c.bypass, RrMode.parse(c.rrMode), hook, guide, c.invertJitterX,
-            c.invertJitterY, c.specularHitDistance, c.flipClipY, c.transposeMatrices, c.entityMotion,
-            c.fullWindowDepth),
+            c.vulkanValidation, c.ngxVerboseLog, c.bypass, RrMode.parse(c.rrMode), RrPreset.parse(c.rrPreset), hook,
+            guide, c.invertJitterX, c.invertJitterY, c.specularHitDistance, c.flipClipY, c.transposeMatrices,
+            c.entityMotion, c.fullWindowDepth, c.changeMask),
             c.overlaySeconds);
         FrameGeneration fgc = c.frameGeneration == null ? new FrameGeneration() : c.frameGeneration;
         FgRuntime.get().configure(new FgSettings(FgMode.parse(fgc.mode), Math.max(0, Math.min(2, fgc.swapchainWindow)),
-            fgc.uiRecomposition, fgc.invertMotionX, fgc.invertMotionY, fgc.flipClipY, fgc.sendJitter));
+            fgc.uiRecomposition, fgc.invertMotionX, fgc.invertMotionY, fgc.flipClipY, fgc.sendJitter,
+            new FgDebug(fgc.normalizedMotionScale, FgDebug.View.parse(fgc.debugView), fgc.checkInputs),
+            FgLowLatency.parse(fgc.lowLatency)));
     }
 }

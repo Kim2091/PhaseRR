@@ -3,6 +3,8 @@ package dev.kim2091.photondlssrr.vkrr;
 import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
 
+import dev.kim2091.photondlssrr.core.RrLog;
+import dev.kim2091.photondlssrr.core.RrPreset;
 import dev.kim2091.photondlssrr.ngx.Ngx;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrTiming;
@@ -31,10 +33,17 @@ public final class VkRrFrame implements AutoCloseable {
     /**
      * The pack's objects of one frame: the colour image (size and format), and the planar guide buffers
      * with a row length equal to the render width. With hasHitDistance the motion/depth buffer holds a
-     * third plane, the specular hit distance.
+     * third plane, the specular hit distance; with hasChangeMask a fourth, the changed-surface mask RR
+     * takes as its bias-current-colour mask.
      */
     public record Sources(long colorImage, int colorFormat, int colorWidth, int colorHeight, long normalBuffer,
-                          long albedoBuffer, long motionDepthBuffer, long handshakeBuffer, boolean hasHitDistance) {
+                          long albedoBuffer, long motionDepthBuffer, long handshakeBuffer, boolean hasHitDistance,
+                          boolean hasChangeMask) {
+        public Sources(long colorImage, int colorFormat, int colorWidth, int colorHeight, long normalBuffer,
+                       long albedoBuffer, long motionDepthBuffer, long handshakeBuffer, boolean hasHitDistance) {
+            this(colorImage, colorFormat, colorWidth, colorHeight, normalBuffer, albedoBuffer, motionDepthBuffer,
+                handshakeBuffer, hasHitDistance, false);
+        }
     }
 
     private final VkRrDevice dev;
@@ -45,6 +54,11 @@ public final class VkRrFrame implements AutoCloseable {
     public final int outputWidth;
     public final int outputHeight;
     public final int mode;
+    /** The preset asked for, and the one the feature was created with: Default after a fallback. */
+    public final RrPreset requestedPreset;
+    public final RrPreset preset;
+    /** Why the requested preset was dropped for Default, or null. */
+    public final String presetFallback;
 
     private final List<DeviceImage> images = new ArrayList<>();
     private final DeviceImage color;
@@ -54,6 +68,7 @@ public final class VkRrFrame implements AutoCloseable {
     private final DeviceImage motion;
     private final DeviceImage depth;
     private final DeviceImage hitDistance;
+    private final DeviceImage changeMask;
     private final DeviceImage output;
     private final DeviceImage[] inputs;
     private final long bytes;
@@ -65,7 +80,7 @@ public final class VkRrFrame implements AutoCloseable {
     private final RrTiming timing = new RrTiming(240);
 
     public VkRrFrame(VkRrDevice dev, Ngx ngx, int renderWidth, int renderHeight, int outputWidth, int outputHeight,
-                     int mode) {
+                     int mode, RrPreset requestedPreset) {
         this.dev = dev;
         this.ngx = ngx;
         this.renderWidth = renderWidth;
@@ -73,6 +88,9 @@ public final class VkRrFrame implements AutoCloseable {
         this.outputWidth = outputWidth;
         this.outputHeight = outputHeight;
         this.mode = mode;
+        this.requestedPreset = requestedPreset;
+        RrPreset used = requestedPreset;
+        String fallback = null;
         try {
             color = add(new DeviceImage(dev, "rr-color", DeviceImage.RGBA16F, renderWidth, renderHeight));
             normals = add(new DeviceImage(dev, "rr-normals", DeviceImage.RGBA16F, renderWidth, renderHeight));
@@ -81,8 +99,9 @@ public final class VkRrFrame implements AutoCloseable {
             motion = add(new DeviceImage(dev, "rr-motion", DeviceImage.RG16F, renderWidth, renderHeight));
             depth = add(new DeviceImage(dev, "rr-depth", DeviceImage.R32F, renderWidth, renderHeight));
             hitDistance = add(new DeviceImage(dev, "rr-hitdist", DeviceImage.R32F, renderWidth, renderHeight));
+            changeMask = add(new DeviceImage(dev, "rr-changemask", DeviceImage.R32F, renderWidth, renderHeight));
             output = add(new DeviceImage(dev, "rr-output", DeviceImage.RGBA16F, outputWidth, outputHeight));
-            inputs = new DeviceImage[] {color, normals, diffuse, specular, motion, depth, hitDistance};
+            inputs = new DeviceImage[] {color, normals, diffuse, specular, motion, depth, hitDistance, changeMask};
             long total = 0;
             for (DeviceImage img : images) {
                 total += img.allocationSize;
@@ -112,13 +131,28 @@ public final class VkRrFrame implements AutoCloseable {
                         null, null, b);
                 }
             });
-            dev.submitOnce(cmd -> ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight, mode,
-                Ngx.PRESET_DEFAULT, true, false));
+            try {
+                dev.submitOnce(cmd -> ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight,
+                    mode, requestedPreset.ngx, true, false));
+            } catch (RuntimeException e) {
+                if (requestedPreset == RrPreset.DEFAULT) {
+                    throw e;
+                }
+                fallback = e.getMessage();
+                RrLog.warn("NGX did not create DLSS-RR with preset " + requestedPreset.label + " (" + fallback
+                    + "); creating it with preset Default instead (Vulkan backend)");
+                ngx.drainLog();
+                used = RrPreset.DEFAULT;
+                dev.submitOnce(cmd -> ngx.create(cmd.address(), renderWidth, renderHeight, outputWidth, outputHeight,
+                    mode, RrPreset.DEFAULT.ngx, true, false));
+            }
             featureCreated = true;
         } catch (RuntimeException e) {
             close();
             throw e;
         }
+        preset = used;
+        presetFallback = fallback;
     }
 
     private DeviceImage add(DeviceImage img) {
@@ -139,6 +173,7 @@ public final class VkRrFrame implements AutoCloseable {
     public void record(VkCommandBuffer cmd, Sources src, RrFrame.Params p, boolean invertJitterX,
                        boolean invertJitterY) {
         boolean bindHitDistance = src.hasHitDistance() && p.worldToView() != null && p.viewToClip() != null;
+        boolean bindChangeMask = src.hasChangeMask() && ngx.supportsChangeMask();
         int slot = frameIndex++ % TIMESTAMP_SLOTS;
         readTimestamp(slot);
         try (MemoryStack stack = stackPush()) {
@@ -173,6 +208,9 @@ public final class VkRrFrame implements AutoCloseable {
             if (bindHitDistance) {
                 copy(cmd, stack, src.motionDepthBuffer(), 2 * plane, hitDistance);
             }
+            if (bindChangeMask) {
+                copy(cmd, stack, src.motionDepthBuffer(), 3 * plane, changeMask);
+            }
 
             VkImageMemoryBarrier.Buffer toRead = VkImageMemoryBarrier.calloc(inputs.length, stack);
             for (int i = 0; i < inputs.length; i++) {
@@ -200,6 +238,9 @@ public final class VkRrFrame implements AutoCloseable {
                 rr.specularHitDistance = hitDistance;
                 rr.worldToView = p.worldToView();
                 rr.viewToClip = p.viewToClip();
+            }
+            if (bindChangeMask) {
+                rr.biasCurrentColorMask = changeMask;
             }
             if (queryPool != VK_NULL_HANDLE) {
                 vkCmdResetQueryPool(cmd, queryPool, 2 * slot, 2);

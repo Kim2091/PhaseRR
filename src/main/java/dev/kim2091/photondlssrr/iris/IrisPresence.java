@@ -7,7 +7,7 @@ public final class IrisPresence {
     /** The Iris 1.11 build (OpenGL only) that the main config's Iris mixins are written for. */
     public static final String BUILT_FOR = "1.11.7";
     /** The Iris 1.12 build (OpenGL or Vulkan backend) that the Iris 1.12 config is written for. */
-    public static final String BUILT_FOR_1_12 = "1.12.0";
+    public static final String BUILT_FOR_1_12 = "1.12.3";
     public static final boolean LOADED = FabricLoader.getInstance().isModLoaded("iris");
     /**
      * True for the Iris 1.12 build, recognised by its Vulkan backend classes. One Iris 1.12 jar runs on either

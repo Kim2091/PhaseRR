@@ -39,6 +39,10 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 public final class FgRuntime {
     private static final FgRuntime INSTANCE = new FgRuntime();
     private static final String STATUS = "Frame generation";
+    private final FgLatency latency = new FgLatency();
+    private int lastGenerated;
+    private volatile String debugLine = "off";
+    private static final String INPUTS = "Frame generation inputs";
     private static final int SLOTS = 2;
     private static final int WAIT_MS = 2000;
     private static final double ANCHOR_RANGE_BLOCKS = 4096.0;
@@ -74,6 +78,9 @@ public final class FgRuntime {
     private double[] anchor;
     private final FgNative.Frame frame = new FgNative.Frame();
     private long lastStatusNanos;
+    private long lastInputsNanos;
+    private long lastInputsLogNanos;
+    private boolean inputsLogged;
     private long lastLogNanos;
 
     /** One image set and its two semaphores. */
@@ -106,10 +113,17 @@ public final class FgRuntime {
         return INSTANCE;
     }
 
+    /** The current settings; the Vulkan backend's {@link FgVkRuntime} reads them too. */
+    public FgSettings settings() {
+        return settings;
+    }
+
     public void configure(FgSettings s) {
         FgSettings old = settings;
         settings = s;
         failure = null;
+        FgNotice.reset();
+        FgVkRuntime.get().settingsChanged();
         if (old.windowMode() != s.windowMode() && started) {
             restart = true;
         }
@@ -185,6 +199,22 @@ public final class FgRuntime {
         }
     }
 
+    /**
+     * Minecraft.run, before it polls input for the next frame: the low latency setting's frame cap (the
+     * OpenGL backend has no Reflex).
+     */
+    public void frameStart() {
+        if (!started || failure != null) {
+            return;
+        }
+        latency.frameStart(settings.lowLatency(), latency.capInterval(sdlWindow, vsync, lastGenerated));
+    }
+
+    /** One line for the F3 screen. */
+    public String debugLine() {
+        return debugLine;
+    }
+
     /** Minecraft.renderFrame, before anything of the frame: waits for a free image set. */
     public void beginFrame() {
         if (presentedThisFrame) {
@@ -246,6 +276,11 @@ public final class FgRuntime {
             gl.guides(req.motionDepthBuffer(), slot.depth, slot.motion, p[10], p[14], s.invertMotionX() ? -1f : 1f,
                 s.invertMotionY() ? 1f : -1f);
             current = req.view();
+            // What resets RR's history (a new pipeline, another dimension, a new render size) is a scene
+            // change for DLSS-G too.
+            if (req.reset()) {
+                resetNext = true;
+            }
             jitterX = jx;
             jitterY = jy;
             haveGuides = true;
@@ -318,11 +353,18 @@ public final class FgRuntime {
                 }
                 FgMatrices.fill(f, current, previous == null ? current : previous, anchor, s.flipClipY());
                 f.reset = reset;
-                f.jitterX = s.sendJitter() ? jitterX : 0.0f;
-                f.jitterY = s.sendJitter() ? jitterY : 0.0f;
-                f.mvecScaleX = 1.0f / slot.motion.width;
-                f.mvecScaleY = 1.0f / slot.motion.height;
+                FgMatrices.fillMotion(f, s, slot.motion.width, slot.motion.height, jitterX, jitterY);
+                describeInputs(s, slot, f, w, h);
             } else {
+                f.reset = true;
+            }
+
+            // Debug view: one of DLSS-G's inputs replaces the frame, which then passes through.
+            if (game && showView(s.debug().view(), slot, hud, guides)) {
+                generated = 0;
+                f.depth = null;
+                f.motion = null;
+                f.multiFrameCount = 0;
                 f.reset = true;
             }
 
@@ -340,7 +382,10 @@ public final class FgRuntime {
             }
             glSignalSemaphoreEXT(slot.glDone.gl, new int[0], textures, layouts);
             glFlush();
+            latency.beforeHandOff();
             fg.submit(f);
+            latency.handedOff();
+            lastGenerated = generated;
             slot.handed = imgs;
             frameIndex++;
             slotOpen = false;
@@ -353,6 +398,71 @@ public final class FgRuntime {
         } catch (Throwable t) {
             fail("handing the frame to the present thread failed", t);
             return false;
+        }
+    }
+
+    /** Draws the debug view over the slot's colour image. Returns false when the view's input is missing. */
+    private boolean showView(FgDebug.View view, Slot slot, boolean hud, boolean guides) {
+        switch (view) {
+            case MOTION, DEPTH -> {
+                if (!guides || slot.motion == null) {
+                    return false;
+                }
+                float[] p = current.projection();
+                gl.viewGuides(slot.depth, slot.motion, slot.color, view == FgDebug.View.DEPTH,
+                    p[14] / (p[10] - 1.0f));
+                return true;
+            }
+            case UI, HUDLESS -> {
+                if (!hud) {
+                    return false;
+                }
+                gl.copy(view == FgDebug.View.UI ? slot.ui : slot.hudless, slot.color);
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * The "Frame generation inputs" status line, once a second: what DLSS-G is handed, and with the input
+     * check on, how well the motion image agrees with the camera matrices.
+     */
+    private void describeInputs(FgSettings s, Slot slot, FgNative.Frame f, int w, int h) {
+        long now = System.nanoTime();
+        if (now - lastInputsNanos < 1_000_000_000L) {
+            return;
+        }
+        lastInputsNanos = now;
+        int mw = slot.motion.width;
+        int mh = slot.motion.height;
+        StringBuilder text = new StringBuilder(String.format(Locale.ROOT,
+            "depth and motion %dx%d for %dx%d, mvecScale %s, jitter %+.2f %+.2f px, near %.3f far %.0f, "
+                + "FOV %.1f deg, aspect %.3f (window %.3f)%s",
+            mw, mh, w, h, s.debug().normalizedMotionScale() ? "1 / size (debug)" : "1 (pixels)", f.jitterX,
+            f.jitterY, f.near, f.far, Math.toDegrees(f.fov), f.aspect, w / (double) h, f.reset ? ", reset" : ""));
+        boolean check = s.debug().checkInputs();
+        if (check) {
+            // An 8 x 8 grid of texels, read back as DLSS-G gets them.
+            int n = 64;
+            int[] xs = new int[n];
+            int[] ys = new int[n];
+            for (int i = 0; i < n; i++) {
+                xs[i] = Math.min(mw - 1, (int) ((i % 8 + 0.5) * mw / 8.0));
+                ys[i] = Math.min(mh - 1, (int) ((i / 8 + 0.5) * mh / 8.0));
+            }
+            float[] depth = new float[n];
+            float[] motion = new float[2 * n];
+            gl.sample(slot.depth, slot.motion, xs, ys, depth, motion);
+            text.append("; ").append(FgInputs.check(f.clipToPrevClip, mw, mh, xs, ys, depth, motion).describe());
+        }
+        RrStatus.setQuiet(INPUTS, text.toString());
+        if (!inputsLogged || (check && now - lastInputsLogNanos >= 10_000_000_000L)) {
+            inputsLogged = true;
+            lastInputsLogNanos = now;
+            RrLog.info(INPUTS + ": " + text);
         }
     }
 
@@ -380,19 +490,21 @@ public final class FgRuntime {
 
     private boolean start() {
         if (Backend.isVulkan()) {
-            RrStatus.setIfChanged(STATUS, "off: frame generation runs only on the OpenGL backend for now");
+            // FgHooks hands Vulkan-backend frames to FgVkRuntime; this class is the OpenGL path only.
             return false;
         }
         RrRuntime rr = RrRuntime.get();
         VkContext ctx = rr.readyContext();
         if (ctx == null) {
             RrStatus.setIfChanged(STATUS, "waiting: starts once DLSS-RR runs (Vulkan device and NGX)");
+            FgNotice.waiting("waiting: starts once DLSS-RR runs (shaderpack with DLSS-RR, in a world)");
             return false;
         }
         FgNative n = load(rr.shim());
         if (n == null) {
             failure = "shim: " + nativeProblem;
             RrStatus.set(STATUS, "FAIL: " + failure);
+            FgNotice.problem(failure);
             return false;
         }
         if (sdlWindow == 0 || surfaceWidth <= 0 || surfaceHeight <= 0) {
@@ -402,11 +514,13 @@ public final class FgRuntime {
         if (ctx.queueCount() < 2) {
             failure = "the Vulkan queue family has one queue; frame generation needs a second one";
             RrStatus.set(STATUS, "FAIL: " + failure);
+            FgNotice.problem(failure);
             return false;
         }
         if (Ngx.findNvidiaLibrary(rr.settings().dllDir(), FgNative.FG_DLL_NAME) == null) {
             failure = FgNative.FG_DLL_NAME + " is missing from " + rr.settings().dllDir().toAbsolutePath();
             RrStatus.set(STATUS, "FAIL: " + failure);
+            FgNotice.problem(failure);
             return false;
         }
         try {
@@ -418,6 +532,7 @@ public final class FgRuntime {
             if (!cap.available()) {
                 failure = "NGX reports DLSS-G as unavailable (see Frame generation support)";
                 RrStatus.set(STATUS, "FAIL: " + failure);
+                FgNotice.problem(failure);
                 return false;
             }
             multiFrameMax = Math.max(1, cap.multiFrameCountMax());
@@ -425,6 +540,7 @@ public final class FgRuntime {
             if (win.problem() != null) {
                 failure = win.problem();
                 RrStatus.set(STATUS, "FAIL: " + failure);
+                FgNotice.problem(failure);
                 return false;
             }
             vk = ctx;
@@ -441,15 +557,27 @@ public final class FgRuntime {
                 ctx.timestampPeriodNs(), ctx.timestampValidBits(), win.display(), win.system(), win.logicalWidth(),
                 win.logicalHeight()));
             started = true;
+            latency.attach(n, false, "the OpenGL backend has no Reflex; it runs on the Vulkan backend");
+            lastGenerated = 0;
+            inputsLogged = false;
             frameIndex = 0;
             slotOpen = false;
             resetNext = true;
             previous = null;
             anchor = null;
             String note = n.lastError();
-            RrLog.info("Frame generation started: " + settings.mode() + ", swapchain " + surfaceWidth + "x"
+            if (n.abi() == FgNative.LEGACY_GL_ABI_VERSION) {
+                // 0.9.0's shim: same structs, but DLSS-G is created without its internal size.
+                String legacy = "older shim (frame generation ABI " + n.abi() + "): DLSS-G is created without the"
+                    + " size of its depth and motion, so generated frames may smear; install the shim from the"
+                    + " same build as the jar";
+                RrLog.warn("Frame generation: " + legacy);
+                note = note.isEmpty() ? legacy : note + "; " + legacy;
+            }
+            RrLog.info("Frame generation started: " + modeText(settings.mode()) + ", swapchain " + surfaceWidth + "x"
                 + surfaceHeight + (note.isEmpty() ? "" : " (" + note + ")"));
             RrStatus.set(STATUS, "started" + (note.isEmpty() ? "" : " (" + note + ")"));
+            FgNotice.running();
             return true;
         } catch (Throwable t) {
             fail("start failed", t);
@@ -458,11 +586,11 @@ public final class FgRuntime {
     }
 
     /** The window handles the shim presents into, or problem when SDL has none it can use. */
-    private record NativeWindow(int system, long window, long display, int logicalWidth, int logicalHeight,
+    record NativeWindow(int system, long window, long display, int logicalWidth, int logicalHeight,
                                 String problem) {
     }
 
-    private static NativeWindow nativeWindow(long sdlWindow) {
+    static NativeWindow nativeWindow(long sdlWindow) {
         int props = SDLVideo.SDL_GetWindowProperties(sdlWindow);
         int lw = 0;
         int lh = 0;
@@ -501,6 +629,14 @@ public final class FgRuntime {
         return max >= 3 ? "2x, 3x and 4x" : max == 2 ? "2x and 3x" : "2x only";
     }
 
+    /** The configured mode, and the mode that runs when the GPU's MultiFrameCountMax is lower. */
+    private String modeText(FgMode mode) {
+        if (mode.generated > multiFrameMax) {
+            return mode + " (runs as " + (multiFrameMax + 1) + "x, the GPU's maximum)";
+        }
+        return mode.toString();
+    }
+
     private void report(int generated) {
         long now = System.nanoTime();
         if (now - lastStatusNanos < 1_000_000_000L) {
@@ -513,13 +649,18 @@ public final class FgRuntime {
             "%s: presented %.1f fps (real %.1f, generated %.1f), interval %.2f ms +- %.2f, DLSS-G GPU %.2f ms, "
                 + "ready %.1f ms after submit (queued %.1f), %d generated per real frame%s, dropped late %d, dropped by DLSS-G %d, "
                 + "%s on the %s window, max %s",
-            settings.mode(), st[0], st[1], st[2], st[3], st[4], st[5], st[11], st[12], (int) st[8],
+            modeText(settings.mode()), st[0], st[1], st[2], st[3], st[4], st[5], st[11], st[12], (int) st[8],
             generated == 0 ? " (passing through: menu, no RR guides or Present only)" : "", (long) st[6],
             (long) st[10], mode, st[7] != 0 ? "child" : "game", maxText(multiFrameMax));
         RrStatus.setQuiet(STATUS, text);
+        String lat = latency.describe(settings.lowLatency(), st, vsync);
+        RrStatus.setQuiet(FgVkRuntime.LATENCY_STATUS, lat);
+        debugLine = String.format(Locale.ROOT, "%s %.0f fps (real %.0f), %s", settings.mode(), st[0], st[1],
+            latency.shortText(settings.lowLatency(), st));
         if (now - lastLogNanos >= 10_000_000_000L) {
             lastLogNanos = now;
             RrLog.info(STATUS + ": " + text);
+            RrLog.info(FgVkRuntime.LATENCY_STATUS + ": " + lat);
         }
     }
 
@@ -543,6 +684,7 @@ public final class FgRuntime {
         failure = what + detail;
         stop();
         RrStatus.set(STATUS, "FAIL (press Save in the config screen to retry): " + failure);
+        FgNotice.problem(failure);
     }
 
     /** Stops the present thread and frees everything; GL presents again from the next frame. */
@@ -562,6 +704,8 @@ public final class FgRuntime {
             }
             started = false;
         }
+        latency.detach();
+        debugLine = "off";
         if (vk != null) {
             vk.waitIdle();
         }

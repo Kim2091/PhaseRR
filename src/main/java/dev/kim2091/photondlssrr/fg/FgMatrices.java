@@ -67,6 +67,24 @@ final class FgMatrices {
         f.aspect = p[5] / p[0];
     }
 
+    /**
+     * Fills the motion scale and the jitter of f, for the OpenGL and the Vulkan path alike. jitterX, jitterY
+     * are the pack's jitter in render pixels as RR gets it, in the guide buffer's bottom-up rows; the motion
+     * image is motionWidth x motionHeight, upright, in pixels.
+     */
+    static void fillMotion(FgNative.Frame f, FgSettings s, int motionWidth, int motionHeight, float jitterX,
+                           float jitterY) {
+        // RR's images keep the buffer's rows; DLSS-G's are upright, so the jitter's Y is negated, like the
+        // motion's.
+        f.jitterX = s.sendJitter() ? jitterX : 0.0f;
+        f.jitterY = s.sendJitter() ? -jitterY : 0.0f;
+        // The motion image holds pixels of its own resolution, the unit DLSS-G expects after the scale
+        // (DLSS-FG guide, "Motion Vectors (pMVecs)" and DLSSG.MvecScaleX/Y), so the scale is 1.
+        boolean normalized = s.debug().normalizedMotionScale();
+        f.mvecScaleX = normalized ? 1.0f / motionWidth : 1.0f;
+        f.mvecScaleY = normalized ? 1.0f / motionHeight : 1.0f;
+    }
+
     private static void put(Matrix4d m, float[] out) {
         double[] d = m.get(new double[16]);
         for (int i = 0; i < 16; i++) {

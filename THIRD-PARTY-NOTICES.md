@@ -41,9 +41,31 @@ git blob `80756566d773cdac55179c5ae16c4495df7f73b5`).
   `libnvsdk_ngx.a` (from `lib/Linux_x86_64` of the same SDK and licence) and is treated the same way
   throughout this section. It also links libstdc++ and libgcc statically, which the GCC Runtime Library
   Exception allows with no conditions on the binary's licence. It is distributed as a separate file next to the jar, under
-  `licenses/rr_shim-binary-terms.txt` only, never under Apache-2.0. The mod jar does not contain it.
+  `licenses/rr_shim-binary-terms.txt` only, never under Apache-2.0. Since 0.10.0 the mod jar carries
+  both shims as separate, unmodified files in `phaserr/natives/`, with `rr_shim-binary-terms.txt` next to
+  them; on start the mod copies the one for the running system into `<gamedir>/config/phaserr/`. That copy
+  is the installation that section 3b of the terms allows, and the shim is still only offered as part of
+  the mod, never on its own (§4b below).
 - `nvngx_dlssd.dll` and `nvngx_dlssg.dll`, and the Linux `libnvidia-ngx-dlssd.so.*` and
-  `libnvidia-ngx-dlssg.so.*`, are never shipped; users get them from NVIDIA.
+  `libnvidia-ngx-dlssg.so.*`, are never shipped: not in the jar (the build excludes them), not in the
+  repository, not in any release asset. Users get them from NVIDIA.
+- The download screen (since 0.10.0, `install/DlssFiles.java`, `install/DlssDownloader.java`): when the
+  RR file is missing, the mod offers to fetch the files for the player from NVIDIA's own public repository,
+  https://github.com/NVIDIA/DLSS, at the commit of tag v310.9.16
+  (`9981c6350dc58c0ce21f024fd65e31e851c31689`, `lib/<platform>/rel/`; the files are plain git blobs
+  there, not Git LFS, so they come from `raw.githubusercontent.com`). Nothing is fetched before the
+  player clicks "Download from NVIDIA"; the screen says the file comes straight from NVIDIA, its size,
+  and that downloading means accepting NVIDIA's licence, with a link to `LICENSE.txt` at that commit and
+  the licence's age-of-majority condition. Each file's size and SHA-256 are pinned in the mod and checked
+  before the file is saved under its NVIDIA name; a file that fails is deleted. The bytes go from
+  NVIDIA's server to the player's disk; PhaseRR and its author never host, mirror or pass on the files.
+  The player is then the one who obtains and installs the SDK files from NVIDIA (§1a, "Install and use
+  the SDK"), as with the manual way.
+- The DLSS-RR Integration Guide §4.2 (quoted below) says the SDK's dev and rel DLLs must not be
+  "included or distributed in any public release" and that a distributable DLL comes from NVIDIA. PhaseRR
+  includes and distributes none; the download screen only automates the player's own download from
+  NVIDIA's public repository. A licence question can go to nvidia-rtx-license-questions@nvidia.com
+  (licence §19).
 - No NVIDIA check, signature verification or other technical limitation is bypassed. NGX loads and
   verifies the feature DLL itself.
 - On Minecraft's Vulkan backend (Iris 1.12) the same shim initialises NGX on Minecraft's own Vulkan
@@ -113,8 +135,8 @@ Clauses that matter, quoted from that licence:
 
 Consequences for this project:
 
-- No SDK file in git and no SDK material in the mod jar. `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are in
-  no release.
+- No SDK file in git. The mod jar holds no SDK material apart from the shims, which carry their own
+  terms. `nvngx_dlssd.dll` and `nvngx_dlssg.dll` are in no release; players download them from NVIDIA.
 - `rr_shim.dll` is the SDK "as incorporated in object code format into a software application" (§1c):
   the mod and the shim do far more than the SDK alone (§2a), and the shim is never offered on its own
   (§4b). No SDK source is copied, so the §2b notice is not needed.
@@ -142,14 +164,20 @@ narrowed to UTF-8 for error text. No file is copied; the shim is written for DLS
 public `NGX_VULKAN_*_DLSSD_*` helpers. vsdlssnr's caller-check hook (`src/caller_hook.cpp`) is not ported
 and nothing like it exists here.
 
+## Iris GPU Profiler (Kim2091's own mod, nested)
+
+Since 0.10.0 the jar nests `iris-gpu-profiler-0.4.4.jar` (mod id `iris_gpu_profiler`, author Kim2091, the
+author of PhaseRR) in `META-INF/jars/` through Fabric's jar-in-jar, so bug reports can include its GPU
+timings without a separate install. The jar is included unmodified, under its author's terms; its
+`fabric.mod.json` declares no licence. When the player installs the profiler separately too, Fabric Loader
+picks one copy (the newer version). It is not compiled against and PhaseRR's code does not call it.
+
 ## Minecraft, Fabric Loader, LWJGL
 
 - LWJGL 3.4.3 (BSD-3-Clause) is used from the game's classpath (`lwjgl`, `lwjgl-opengl`,
   `lwjgl-vulkan`, `lwjgl-sdl`). It is not bundled in the jar.
 - Fabric Loader and Fabric Loom (Apache-2.0) are build/runtime dependencies, not bundled.
-- Minecraft is used only through mixins and its public classes; no game code is copied. The voxel
-  upload mixes into `ClientLevel` (`@Inject` at the head of `sendBlockUpdated`,
-  `setSectionDirtyWithNeighbors`, `setSectionRangeDirty`, `onChunkLoaded` and `unload`).
+- Minecraft is used only through mixins and its public classes; no game code is copied.
 
 ## Mod Menu (MIT) and Cloth Config (LGPL-3.0)
 
@@ -164,11 +192,14 @@ The mod compiles against the installed Iris jar (compile-only, not bundled) and 
 `IrisVertexFormats` (a `@WrapOperation` in its static initializer that appends one element to the
 ENTITY format), `IrisRenderingPipeline.finalizeLevelRendering` (an `@Inject` after its
 `renderFinalPass` call, for the full-window depth; the call order was read with `javap -c`) and `vertices.sodium.ModelToEntityVertexSerializer` (an `@Inject` at the end of
-`serialize`) at runtime. For the voxel upload it reads `IrisRenderingPipeline.customImages` (field
-accessor), injects at the head of `IrisRenderingPipeline.renderShadows`, and calls Iris's public
-`WorldRenderingSettings.getBlockStateIds()`, `GlImage.getName()`/`getId()`, `CameraUniforms` and
-`SystemTimeUniforms`; the order of calls in `ShadowRenderer.renderShadows` (the sampler and atlas it binds
-for terrain, where it checks `shouldRenderTerrain`) was read with `javap -c` for interoperation. Field and method names, and how Iris binds vertex attributes and carries
+`serialize`) at runtime. For the voxel handshake (Iris 1.12) it reads `IrisRenderingPipeline.customImages`
+(field accessor), injects at the head of `IrisRenderingPipeline.beginLevelRendering`, and calls Iris's
+public `getStorageBuffers()`, `CustomImage.getName()`/`image()`, `WorldRenderingSettings.getBlockStateIds()`,
+`CameraUniforms`, `SystemTimeUniforms`, `ShadowRenderingState`, `VulkanCommandBridge` and the render
+backend's `sync`; the order of `beginLevelRendering` (the shadow computes before the begin passes) and
+of `ShadowRenderer.renderShadows`, and how Iris keeps Sodium's shadow render lists
+(`MixinRenderSectionManagerShadow`: rebuilt every shadow pass), were read from the 1.12.3 jar with a
+decompiler for interoperation. Field and method names, and how Iris binds vertex attributes and carries
 `entityId` from submit to vertex time, were read from the 1.11.7 jar with `javap` for interoperation.
 The entity motion mixins are the mod's own code, modelled on that design; no Iris code is copied. The
 licence is declared as `LGPL-3.0-only` in Iris's `fabric.mod.json` (the jar ships no licence file).
@@ -185,7 +216,8 @@ Clauses that matter, quoted from the GNU LGPL version 3 (29 June 2007):
   use are covered by this License. ..."
 
 For the Vulkan backend the mod also compiles, in its own source set (`src/irisvk`), against the Iris 1.12
-build (`iris-fabric-1.12.0-snapshot+mc26.3`, branch `26.3-new`, also `LGPL-3.0-only`), not bundled. It
+build (since 0.10.0 the public `iris-fabric-1.12.3+mc26.3` from Modrinth, before that the
+`iris-fabric-1.12.0-snapshot+mc26.3` build of branch `26.3-new`; both `LGPL-3.0-only`), not bundled. It
 mixes into `CompositeRenderer.renderAll` (a `@WrapOperation` on its first `Iterator.next`, the loop over
 the passes, read from the 1.12 jar with `javap -c`) and calls Iris's public `VulkanCommandBridge`
 (`getDevice`, `encoder`, `commandBuffer`), `Iris.getRenderBackend().sync(...)`, `resetBindings()`,
@@ -210,7 +242,12 @@ locals were read from the 26.3 jar with `javap -c -l`.
 
 ## Sodium (Polyform-Shield-1.0.0)
 
-Not a compile dependency and not bundled. The class and method names of Sodium 0.9.2's entity cuboid
+Compile-only for the Iris 1.12 half (the Sodium jar Iris 1.12 runs with), not bundled. For the voxel
+handshake the mod mixes into `RenderSectionManager.updateSectionInfo` (an `@Inject` at its head, to learn
+which chunk sections changed) and `ChunkRenderList.add` (a `@Redirect` of its section-flags read, which
+clears the geometry flag of sections whose terrain the shadow pass skips), and reads `RenderSection`,
+`RenderRegion` and `BuiltSectionInfo` through their public members; those classes were read from the
+0.9.4 jar with a decompiler for interoperation. The class and method names of Sodium 0.9.2's entity cuboid
 path (`mixin.features.render.entity.CubeMixin` and `ModelPartMixin`, `BufferBuilderMixin.push`,
 `render.immediate.model.EntityRenderer`) were read with `javap` only to learn which vertex writes the
 mod has to cover; the mod hooks Minecraft's `ModelPart.compile` and Iris's serializer, not Sodium. No
@@ -229,10 +266,10 @@ The mod distributes no part of Sodium and does not compete with it.
 
 ## ptpack (Kim2091's own shaderpack, LicenseRef-Proprietary)
 
-The voxel cell writer's GLSL (`voxel/CellWriter.java`) reproduces ptpack's own `tileMeanColour`,
-`albedoCorrectSrgb`, the sRGB transfer functions and `cellPack`, so the mod writes the same cells as the
-pack's shadow pass. Both projects belong to the same author; the functions are shared on purpose as part
-of the interface in ptpack's `docs/design/MOD-VOXELS.md`. No other shaderpack's code is used.
+The voxel handshake (`irisvk/ModVoxels.java`) follows the interface in ptpack's
+`docs/design/MOD-VOXELS.md` and repeats the pack's box formulas (the volume's box, `cascadeLoCell`) and
+block id bits, so the mod picks the sections the pack's shadow pass must redraw. Both projects belong to
+the same author; the formulas are shared on purpose. No shaderpack code is used.
 
 ## Physics Mod Pro (all rights reserved)
 

@@ -11,7 +11,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Custom geometry submits carry the motion key and their number among the key's item and custom submits. */
+/**
+ * Custom geometry submits carry the motion key and their number among the key's item, block model and
+ * custom submits.
+ */
 @Mixin(value = CustomFeatureRenderer.Submit.class, remap = false)
 public abstract class CustomSubmitMixin implements MotionSubmit {
     @Unique

@@ -15,9 +15,11 @@ import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import dev.kim2091.photondlssrr.core.RrLog;
 import dev.kim2091.photondlssrr.core.RrSettings;
 import dev.kim2091.photondlssrr.core.RrStatus;
+import dev.kim2091.photondlssrr.fg.FgVkRuntime;
 import dev.kim2091.photondlssrr.iris.IrisPresence;
 import dev.kim2091.photondlssrr.irisvk.mixin.VulkanCommandEncoderVkAccessor;
 import dev.kim2091.photondlssrr.mixin.CompositePassAccessor;
+import dev.kim2091.photondlssrr.rr.Jitter;
 import dev.kim2091.photondlssrr.rr.RrFrame;
 import dev.kim2091.photondlssrr.rr.RrRuntime;
 import dev.kim2091.photondlssrr.vkrr.VkFrameRequest;
@@ -122,6 +124,7 @@ public final class VkIrisHook {
                 vrt.noFrame("off: the pack has no RR guides (" + guides + ")");
                 return;
             }
+            Jitter.use(Jitter.forHandshakeBytes(Iris112Parts.info(handshakeBuf).size()));
 
             RenderTarget color = targets.get(0);
             int outW = color.getWidth();
@@ -142,8 +145,9 @@ public final class VkIrisHook {
                 return;
             }
             boolean hasHitDistance = motion.size() >= VkGuides.HIT_DISTANCE_BYTES;
+            boolean hasChangeMask = motion.size() >= VkGuides.CHANGE_MASK_BYTES;
             String small = Iris112Parts.guideSizes(normalBuf, albedoBuf, motionBuf, handshakeBuf, renderW, renderH,
-                hasHitDistance, RrFrame.HANDSHAKE_BYTES);
+                hasChangeMask ? 4 : hasHitDistance ? 3 : 2, RrFrame.HANDSHAKE_BYTES);
             if (small != null) {
                 layoutProblem(vrt, small);
                 return;
@@ -162,7 +166,8 @@ public final class VkIrisHook {
             lastCamera = camera;
 
             VkRrFrame.Sources src = new VkRrFrame.Sources(vkColor.vkImage(), VulkanConst.toVk(colorTexture.getFormat()),
-                outW, outH, vk(normalBuf), vk(albedoBuf), vk(motionBuf), vk(handshakeBuf), hasHitDistance);
+                outW, outH, vk(normalBuf), vk(albedoBuf), vk(motionBuf), vk(handshakeBuf), hasHitDistance,
+                hasChangeMask);
             int frameCounter = SystemTimeUniforms.COUNTER.getAsInt();
             VkFrameRequest req = new VkFrameRequest(device(), src, outW, outH, renderW, renderH, normals.scaleX(),
                 frameCounter, reset, Iris112Parts.cameraView());
@@ -176,6 +181,11 @@ public final class VkIrisHook {
                 VK_ACCESS_2_MEMORY_WRITE_BIT_KHR);
             VkCommandBuffer cmd = VulkanCommandBridge.commandBuffer();
             if (vrt.runFrame(req, cmd)) {
+                // Frame generation's depth and motion come from the same guide buffer, in the same frame.
+                float jx = Jitter.current().x(frameCounter);
+                float jy = Jitter.current().y(frameCounter);
+                FgVkRuntime.get().onRrFrame(device(), cmd, vk(motionBuf), renderW, renderH, req.view(),
+                    s.invertJitterX() ? -jx : jx, s.invertJitterY() ? -jy : jy, req.reset());
                 backend.sync(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT_KHR, VK_ACCESS_2_MEMORY_READ_BIT_KHR,
                     VK_ACCESS_2_MEMORY_WRITE_BIT_KHR);
                 backend.resetBindings();
@@ -196,10 +206,7 @@ public final class VkIrisHook {
         announced = true;
         RrStatus.set("Backend", "Vulkan (Iris " + IrisPresence.version() + "): DLSS-RR runs in Minecraft's own "
             + "device and command buffer; handshake (SSBO 10) on");
-        RrStatus.set("Voxels", "off: voxel upload is not ported to the Vulkan backend yet (the pack keeps its shadow-pass "
-            + "voxels; SSBO 0 is left alone)");
         RrStatus.set("Full-window depth", "off: not ported to the Vulkan backend yet");
-        RrStatus.set("Frame generation", "off: frame generation runs only on the OpenGL backend for now");
     }
 
     private static VkRrDevice device() {
